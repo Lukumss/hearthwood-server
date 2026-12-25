@@ -214,12 +214,7 @@ func _init() -> void:
 	for spot: Vector2 in DUMMIES:
 		var dummy: Entity = _spawn_enemy("dummy", spot, "", false)
 		dummy.facing = (Vector2.ZERO - spot).normalized()
-	for camp: Dictionary in Skills.CAMPS:
-		var spawns: Dictionary = camp["spawns"]
-		for kind: String in spawns.keys():
-			var count: int = spawns[kind]
-			for i in range(count):
-				_spawn_enemy(kind, _camp_spot(camp), camp["id"], true)
+	_wake_camps()
 
 
 # ------------------------------------------------------------- layout
@@ -1433,7 +1428,51 @@ func _spawn_enemy(kind: String, spot: Vector2, camp_id: String, respawns: bool) 
 	return e
 
 
+# Only the camps near the hero are populated. A camp fills when you come within
+# reach and empties again once you are far away and nothing there is fighting,
+# so a world full of creatures costs no more than the part you are in.
+const CAMP_WAKE: float = 5200.0
+const CAMP_SLEEP: float = 8200.0
+var live_camps: Dictionary = {}
+var _camp_check: int = 0
+
+
+func _wake_camps() -> void:
+	for camp: Dictionary in Skills.CAMPS:
+		var id: String = camp["id"]
+		var away: float = player.pos.distance_to(camp["pos"]) if player != null else INF
+		if not live_camps.has(id):
+			if away < CAMP_WAKE:
+				live_camps[id] = true
+				var spawns: Dictionary = camp["spawns"]
+				for kind: String in spawns.keys():
+					for i in range(int(spawns[kind])):
+						_spawn_enemy(kind, _camp_spot(camp), id, true)
+		elif away > CAMP_SLEEP:
+			var busy: bool = false
+			for e: Entity in entities:
+				if e.camp == id and e.team == TEAM_ENEMY and e.alive and e.aggro:
+					busy = true
+					break
+			if busy:
+				continue
+			var kept: Array = []
+			for e: Entity in entities:
+				if not (e.camp == id and e.team == TEAM_ENEMY):
+					kept.append(e)
+			entities = kept
+			var waiting: Array = []
+			for entry: Dictionary in respawn_queue:
+				if entry["camp"] != id:
+					waiting.append(entry)
+			respawn_queue = waiting
+			live_camps.erase(id)
+
+
 func _tick_respawns(dt: float) -> void:
+	_camp_check += 1
+	if _camp_check % 20 == 0:
+		_wake_camps()
 	var keep: Array = []
 	for entry: Dictionary in respawn_queue:
 		entry["left"] -= dt
@@ -1441,7 +1480,7 @@ func _tick_respawns(dt: float) -> void:
 			keep.append(entry)
 			continue
 		var camp: Dictionary = camp_by_id(entry["camp"])
-		if camp.is_empty():
+		if camp.is_empty() or not live_camps.has(entry["camp"]):
 			continue
 		_spawn_enemy(entry["kind"], _camp_spot(camp), entry["camp"], true)
 	respawn_queue = keep
