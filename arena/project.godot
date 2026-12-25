@@ -1,0 +1,5 @@
+; Hearthwood 3D rules, run by the server with no graphics.
+config_version=5
+
+[application]
+config/name="Hearthwood Sim"

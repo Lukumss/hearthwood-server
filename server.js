@@ -84,7 +84,7 @@ const WORLD_SEED = 424242;                    // the whole realm grows from this
 const TICK_MS = 1000 / 15;                    // 15 snapshots per second
 
 // a tiny health page so you can open the server URL in a browser and see it's alive
-const SERVER_VERSION = 'LIVE-2026-12-25-3D';   // bump on every deploy to confirm Render updated
+const SERVER_VERSION = 'LIVE-2026-12-25-3D-REFEREE';   // bump on every deploy to confirm Render updated
 const server = http.createServer((req, res) => {
   const url = (req.url || '').split('?')[0];
   // CORS preflight for the cross-origin map-editor publish
@@ -118,7 +118,7 @@ const server = http.createServer((req, res) => {
   }
   // default health page
   res.writeHead(200, { 'Content-Type': 'text/plain' });
-  res.end('Hearthwood server [' + SERVER_VERSION + '] is running. Players online: ' + clients.size);
+  res.end('Hearthwood server [' + SERVER_VERSION + '] is running. Players online: ' + clients.size + ' | 3D referee: ' + referee.status);
 });
 
 const wss = new WebSocketServer({ server });
@@ -155,6 +155,116 @@ function originAllowed(origin){
 }
 const plots = {};            // gid -> { name, tier, ownerId }  (house ownership)
 let nextId = 1;
+
+// ============================================================
+//  HEARTHWOOD 3D REFEREE (server-authoritative 3D game)
+//  ----------------------------------------------------------
+//  The 3D game's rules are written in Godot. Rather than keep a
+//  second copy of them here, this server runs the SAME rules in a
+//  Godot process with no graphics (arena/shadow.gd). Each 3D player
+//  sends only their inputs; the referee replays them and ITS result
+//  is what gets saved. A player's own computer can no longer write
+//  gold, items or levels into its save.
+//  On by default on STAGING, or anywhere with ARENA_SIM=1. If the
+//  referee cannot start, 3D logins fall back to the old behaviour
+//  (the client's save is stored) so nobody is locked out.
+// ============================================================
+const net = require('net');
+const https = require('https');
+const { spawn } = require('child_process');
+const ARENA_SIM = (process.env.ARENA_SIM === '1') || (process.env.ARENA_SIM !== '0' && (/staging/i.test(process.env.RENDER_SERVICE_NAME || '') || process.env.STAGING === '1'));
+const ARENA_CHEATS = /staging/i.test(process.env.RENDER_SERVICE_NAME || '') || process.env.STAGING === '1' || process.env.ARENA_CHEATS === '1';
+const GODOT_URL = 'https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip';
+const referee = { ready:false, sock:null, child:null, starts:0, status:'off', buf:'' };
+function refSend(obj){ if (referee.ready && referee.sock) { try { referee.sock.write(JSON.stringify(obj) + '\n'); } catch (e) {} } }
+function playerById(id){ for (const [ws, p] of clients) if (p.id === id) return [ws, p]; return [null, null]; }
+function storeArena(key, save){
+  if (!key || !save || typeof save !== 'object') return;
+  const a3 = readAcct(key); if (!a3) return;
+  a3.arena = save; a3.arenaUpdated = Date.now(); writeAcct(key, a3);
+}
+function refHeard(m){
+  if (m.op === 'ready') { referee.ready = true; referee.status = 'on'; console.log('[referee] ready'); return; }
+  const [ws, p] = playerById(m.id);
+  if (m.op === 'truth') {
+    storeArena(m.key, m.save);
+    if (ws && p && p.e === m.e) send(ws, { t:'arena_truth', n:m.n, h:m.h, e:m.e });
+  } else if (m.op === 'reset_ok') {
+    storeArena(m.key, m.save);
+    if (ws) send(ws, { t:'arena_reset', seed:m.seed, e:m.e, save:m.save, x:m.x, y:m.y });
+  } else if (m.op === 'final') {
+    storeArena(m.key, m.save);
+  }
+}
+function refDown(why){
+  if (!referee.ready && !referee.child) return;
+  console.error('[referee] down:', why);
+  referee.ready = false; referee.sock = null; referee.child = null; referee.status = 'down';
+  // nobody is locked out: signed-in 3D players go back to saving from their own game
+  for (const [ws, p] of clients) if (p.game === 'arena' && p.auth) { p.auth = false; send(ws, { t:'arena_auth', auth:false }); }
+  if (referee.starts < 4) setTimeout(startReferee, 5000);
+}
+function download(url, dest, cb, hops){
+  https.get(url, (res) => {
+    if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && (hops||0) < 6) { res.resume(); return download(res.headers.location, dest, cb, (hops||0)+1); }
+    if (res.statusCode !== 200) { res.resume(); return cb(new Error('HTTP ' + res.statusCode)); }
+    const out = fs.createWriteStream(dest);
+    res.pipe(out); out.on('finish', () => out.close(() => cb(null))); out.on('error', cb);
+  }).on('error', cb);
+}
+function findGodot(cb){
+  if (process.env.GODOT_BIN && fs.existsSync(process.env.GODOT_BIN)) return cb(null, process.env.GODOT_BIN);
+  const dir = path.join(SAVE_DIR, '_godot'); const bin = path.join(dir, 'Godot_v4.8-stable_linux.x86_64');
+  if (fs.existsSync(bin)) return cb(null, bin);
+  try { fs.mkdirSync(dir, { recursive:true }); } catch (e) {}
+  const zip = path.join(dir, 'godot.zip');
+  referee.status = 'downloading';
+  console.log('[referee] downloading Godot...');
+  download(GODOT_URL, zip, (err) => {
+    if (err) return cb(err);
+    try { const AdmZip = require('adm-zip'); new AdmZip(zip).extractAllTo(dir, true); fs.chmodSync(bin, 0o755); fs.unlinkSync(zip); cb(null, bin); }
+    catch (e) { cb(e); }
+  });
+}
+function startReferee(){
+  if (!ARENA_SIM || referee.child) return;
+  referee.starts++;
+  // Safety: if this whole server keeps restarting soon after the referee starts
+  // (for example it runs out of memory), stop trying so the server stays up.
+  try {
+    const mark = path.join(SAVE_DIR, '_referee_boot.json');
+    let b = { t:0, n:0 }; try { b = JSON.parse(fs.readFileSync(mark, 'utf8')); } catch (e) {}
+    b.n = (Date.now() - b.t < 180000) ? (b.n|0) + 1 : 1; b.t = Date.now();
+    fs.writeFileSync(mark, JSON.stringify(b));
+    if (b.n > 4) { referee.status = 'paused after repeated restarts'; console.error('[referee] paused after repeated restarts'); return; }
+  } catch (e) {}
+  findGodot((err, bin) => {
+    if (err) { referee.status = 'no godot: ' + err.message; console.error('[referee] no Godot:', err.message); return; }
+    const link = net.createServer((sock) => {
+      referee.sock = sock; referee.buf = '';
+      sock.setNoDelay(true);
+      sock.on('data', (chunk) => {
+        referee.buf += chunk.toString('utf8');
+        let cut;
+        while ((cut = referee.buf.indexOf('\n')) >= 0) {
+          const line = referee.buf.slice(0, cut); referee.buf = referee.buf.slice(cut + 1);
+          let m; try { m = JSON.parse(line); } catch (e) { continue; }
+          try { refHeard(m); } catch (e) { console.error('[referee] bad message:', e.message); }
+        }
+      });
+      sock.on('close', () => refDown('link closed'));
+      sock.on('error', () => {});
+    });
+    link.listen(0, '127.0.0.1', () => {
+      const port = link.address().port;
+      referee.status = 'starting';
+      const child = spawn(bin, ['--headless', '--path', path.join(__dirname, 'arena'), '-s', 'res://shadow.gd', '--', '--port=' + port], { stdio:['ignore', 'inherit', 'inherit'] });
+      referee.child = child;
+      child.on('exit', (code) => { try { link.close(); } catch (e) {} refDown('exit ' + code); });
+      child.on('error', (e) => { referee.child = null; referee.status = 'spawn failed: ' + e.message; });
+    });
+  });
+}
 
 // Hearthwood 3D: a system line in chat for everyone signed in with the 3D client
 function arenaSay(text){ const out = { t:'say', ch:'world', name:'', color:'#caa46a', zone:'arena3d', text };
@@ -628,7 +738,10 @@ wss.on('connection', (ws, req) => {
         if (a3) { if (a3.pin !== pin) { send(ws, { t:'login_fail', reason:'Wrong PIN for that hero' }); return; } }
         else { a3 = { name: ('' + (m.name||'Hero')).slice(0,16), pin, save: null, created: Date.now() }; writeAcct(key, a3); }
         player.account = key; player.game = 'arena'; player.name = a3.name || m.name; player.zone = 'arena3d';
-        send(ws, { t:'login_ok', save: a3.arena || null, isNew: !a3.arena, name: player.name });
+        player.auth = referee.ready; player.e = 1; player.akey = key;
+        const seed3 = 1 + Math.floor(Math.random() * 2000000000);
+        if (player.auth) refSend({ op:'open', id:player.id, key, seed:seed3, e:1, save: a3.arena || null, cheats: ARENA_CHEATS });
+        send(ws, { t:'login_ok', save: a3.arena || null, isNew: !a3.arena, name: player.name, auth: player.auth, seed: seed3, e: 1, cheats: ARENA_CHEATS });
         arenaSay(player.name + ' entered the world');
         return;
       }
@@ -647,14 +760,26 @@ wss.on('connection', (ws, req) => {
       }
     } else if (m.t === 'arena_save') {
       // Hearthwood 3D: store this hero's 3D save in its own slot
+      if (player.auth) return;   // the referee owns this hero's save; the client's copy is ignored
       if (player.account && player.game === 'arena' && m.save && typeof m.save === 'object') {
         const a3 = readAcct(player.account);
         if (a3) { a3.arena = m.save; a3.arenaUpdated = Date.now(); writeAcct(player.account, a3); }
+      }
+    } else if (m.t === 'arena_cmd') {
+      // the player's inputs, replayed by the referee
+      if (player.auth && typeof m.d === 'string' && m.d.length < 400000) refSend({ op:'cmd', id:player.id, e:m.e|0, d:m.d });
+    } else if (m.t === 'arena_resync') {
+      // the player's copy disagrees with the referee: restart both from the referee's truth
+      const now3 = Date.now();
+      if (player.auth && now3 - (player.lastResync||0) > 2000) {
+        player.lastResync = now3; player.resyncs = (player.resyncs||0) + 1; player.e = (player.e||1) + 1;
+        refSend({ op:'reset', id:player.id, e:player.e, seed: 1 + Math.floor(Math.random() * 2000000000) });
       }
     } else if (m.t === 'logout') {
       // Hearthwood 3D: back to the login screen, connection stays open
       if (player.game === 'arena' && player.account) {
         arenaSay(player.name + ' left the world');
+        if (player.auth) { refSend({ op:'close', id:player.id }); player.auth = false; }
         player.account = null; player.game = null; player.zone = 'lobby3d'; player.look = null;
       }
     } else if (m.t === 'cloudsave') {
@@ -964,7 +1089,7 @@ wss.on('connection', (ws, req) => {
   });
 
   ws.on('close', () => {
-    if (player.game === 'arena' && player.account) { player.account = null; arenaSay(player.name + ' left the world'); }
+    if (player.game === 'arena' && player.account) { if (player.auth) refSend({ op:'close', id:player.id }); player.account = null; arenaSay(player.name + ' left the world'); }
     // final cloud save on disconnect (best effort)
     if (economy && player.econ) { try { saveEcon(player); } catch(e){} }   // Phase 2: persist authoritative econ
     const tws = wsById(player.tradeWith); if (tws) send(tws, { t:'trade_cancel', reason:'The other player left' });
@@ -1026,7 +1151,7 @@ setInterval(() => {
   for (const zone in zoneMobs) { if (!byZone[zone]) { delete zoneMobs[zone]; delete zoneMaps[zone]; delete zoneAskCd[zone]; } }
 }, TICK_MS);
 
-server.listen(PORT, () => console.log('Hearthwood server listening on port ' + PORT));
+server.listen(PORT, () => { console.log('Hearthwood server listening on port ' + PORT); startReferee(); });
 
 // ============================================================
 //  PHASE 0 — rolling save backups (safety net).
