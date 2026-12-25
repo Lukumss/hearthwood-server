@@ -11,6 +11,7 @@ var _link: StreamPeerTCP = StreamPeerTCP.new()
 var _buffer: String = ""
 var _sessions: Dictionary = {}
 var _hello: bool = false
+var _token: String = ""
 
 
 func _initialize() -> void:
@@ -18,6 +19,8 @@ func _initialize() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--port="):
 			port = int(arg.substr(7))
+		elif arg.begins_with("--token="):
+			_token = arg.substr(8)
 	if port <= 0 or _link.connect_to_host("127.0.0.1", port) != OK:
 		print("SHADOW could not reach the server")
 		quit()
@@ -96,7 +99,7 @@ func _process(_delta: float) -> bool:
 	if not _hello:
 		_hello = true
 		_link.set_no_delay(true)
-		_send({"op": "ready"})
+		_send({"op": "ready", "token": _token})
 	var waiting: int = _link.get_available_bytes()
 	if waiting > 0:
 		var got: Array = _link.get_data(waiting)

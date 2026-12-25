@@ -84,7 +84,7 @@ const WORLD_SEED = 424242;                    // the whole realm grows from this
 const TICK_MS = 1000 / 15;                    // 15 snapshots per second
 
 // a tiny health page so you can open the server URL in a browser and see it's alive
-const SERVER_VERSION = 'LIVE-2026-12-25-3D-REFEREE-2';   // bump on every deploy to confirm Render updated
+const SERVER_VERSION = 'LIVE-2026-12-25-3D-REFEREE-3';   // bump on every deploy to confirm Render updated
 const server = http.createServer((req, res) => {
   const url = (req.url || '').split('?')[0];
   // CORS preflight for the cross-origin map-editor publish
@@ -205,9 +205,8 @@ function refHeard(m){
   }
 }
 function refDown(why){
-  if (!referee.ready && !referee.child) return;
   console.error('[referee] down:', why);
-  referee.ready = false; referee.sock = null; referee.child = null; referee.status = 'down';
+  referee.ready = false; referee.sock = null; referee.child = null; referee.status = 'down (' + why + ')';
   // nobody is locked out: signed-in 3D players go back to saving from their own game
   for (const [ws, p] of clients) if (p.game === 'arena' && p.auth) { p.auth = false; send(ws, { t:'arena_auth', auth:false }); }
   if (referee.starts < 4) setTimeout(startReferee, 5000);
@@ -267,30 +266,47 @@ function startReferee(){
   } catch (e) {}
   findGodot((err, bin) => {
     if (err) { referee.status = 'no godot: ' + err.message; console.error('[referee] no Godot:', err.message); return; }
-    const link = net.createServer((sock) => {
-      referee.sock = sock; referee.buf = '';
+    const token = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const run = { child:null, link:null, over:false };
+    const stop = (why) => {
+      if (run.over) return; run.over = true;
+      try { run.link.close(); } catch (e) {}
+      try { if (run.child && run.child.exitCode === null) run.child.kill('SIGKILL'); } catch (e) {}
+      if (referee.run === run) { referee.child = null; refDown(why); }
+    };
+    // Only a connection that proves it is our own referee counts. Anything else
+    // that pokes this port (hosts scan open ports) is hung up on and ignored.
+    run.link = net.createServer((sock) => {
+      let buf = '', ours = false;
       sock.setNoDelay(true);
       sock.on('data', (chunk) => {
-        referee.buf += chunk.toString('utf8');
+        buf += chunk.toString('utf8');
+        if (!ours && buf.length > 4096 && buf.indexOf('\n') < 0) { sock.destroy(); return; }
         let cut;
-        while ((cut = referee.buf.indexOf('\n')) >= 0) {
-          const line = referee.buf.slice(0, cut); referee.buf = referee.buf.slice(cut + 1);
-          let m; try { m = JSON.parse(line); } catch (e) { continue; }
+        while ((cut = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, cut); buf = buf.slice(cut + 1);
+          let m; try { m = JSON.parse(line); } catch (e) { if (!ours) { sock.destroy(); return; } continue; }
+          if (!ours) {
+            if (m.op !== 'ready' || m.token !== token || run.over) { sock.destroy(); return; }
+            ours = true; referee.sock = sock;
+          }
           try { refHeard(m); } catch (e) { console.error('[referee] bad message:', e.message); }
         }
       });
-      sock.on('close', () => refDown('link closed'));
+      sock.on('close', () => { if (ours) stop('link closed'); });
       sock.on('error', () => {});
     });
-    link.listen(0, '127.0.0.1', () => {
-      const port = link.address().port;
+    run.link.listen(0, '127.0.0.1', () => {
+      const port = run.link.address().port;
       referee.status = 'starting';
-      const child = spawn(bin, ['--headless', '--path', path.join(__dirname, 'arena'), '-s', 'res://shadow.gd', '--', '--port=' + port], { stdio:['ignore', 'pipe', 'pipe'] });
-      referee.child = child;
+      const child = spawn(bin, ['--headless', '--path', path.join(__dirname, 'arena'), '-s', 'res://shadow.gd', '--', '--port=' + port, '--token=' + token], { stdio:['ignore', 'pipe', 'pipe'] });
+      run.child = child; referee.child = child; referee.run = run;
       const note = (chunk) => { referee.tail = ((referee.tail || '') + chunk.toString('utf8')).slice(-1500); };
       child.stdout.on('data', note); child.stderr.on('data', note);
-      child.on('exit', (code, sig) => { referee.lastExit = 'code ' + code + ' signal ' + sig; try { link.close(); } catch (e) {} refDown('exit ' + code + ' ' + sig); });
-      child.on('error', (e) => { referee.child = null; referee.status = 'spawn failed: ' + e.message; });
+      child.on('exit', (code, sig) => { referee.lastExit = 'code ' + code + ' signal ' + sig; stop('exit ' + code + ' ' + sig); });
+      child.on('error', (e) => { referee.status = 'spawn failed: ' + e.message; stop('spawn error'); });
+      // a slow machine can take a while to load the rules; give it two minutes
+      setTimeout(() => { if (!run.over && !(referee.ready && referee.run === run)) stop('not ready after 120s'); }, 120000);
     });
   });
 }
