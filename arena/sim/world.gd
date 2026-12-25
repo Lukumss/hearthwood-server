@@ -1117,6 +1117,10 @@ func _tick_enemies(dt: float) -> void:
 		var dir: Vector2 = Vector2.RIGHT
 		if dist > 0.5:
 			dir = to_player / dist
+		# Creatures far from the hero and not in a fight stand idle, which keeps
+		# a full world cheap to run.
+		if dist > 3400.0 and not e.aggro and e.cast_left <= 0.0:
+			continue
 		var home_dist: float = e.pos.distance_to(e.home)
 		var passive: bool = Skills.ENEMIES[e.kind].get("passive", false)
 		if e.kind == "dummy":
@@ -1166,19 +1170,21 @@ func _tick_enemies(dt: float) -> void:
 		if e.cast_left > 0.0 or e.stun > 0.0:
 			continue
 		e.facing = dir
-		if e.kind == "mage":
+		# Many creatures share a way of fighting: "ai" names whose they use.
+		var brain: String = Skills.ENEMIES[e.kind].get("ai", e.kind)
+		if brain == "mage":
 			_ai_mage(e, dir, dist, dt)
-		elif e.kind == "stalker":
+		elif brain == "stalker":
 			_ai_stalker(e, dir, dist, dt)
-		elif e.kind == "slime":
+		elif brain == "slime":
 			_ai_slime(e, dir, dist, dt)
-		elif e.kind == "wolf":
+		elif brain == "wolf":
 			_ai_wolf(e, dir, dist, dt)
-		elif e.kind == "wisp":
+		elif brain == "wisp":
 			_ai_wisp(e, dir, dist, dt)
-		elif e.kind == "brute":
+		elif brain == "brute":
 			_ai_brute(e, dir, dist, dt)
-		elif e.kind == "boss":
+		elif brain == "boss":
 			_ai_boss(e, dir, dist, dt)
 		_collide(e)
 
@@ -1410,7 +1416,7 @@ func _spawn_enemy(kind: String, spot: Vector2, camp_id: String, respawns: bool) 
 	e.hp = e.max_hp
 	e.speed = def.get("speed", 100.0)
 	e.radius = def.get("radius", 16.0)
-	e.is_boss = kind == "boss"
+	e.is_boss = def.get("ai", kind) == "boss"
 	e.ai_side = 1.0 if rng.randf() < 0.5 else -1.0
 	e.ai_timer = rng.randf_range(0.6, 1.6)
 	e.pos = spot
@@ -1636,7 +1642,7 @@ func _quest_kill(kind: String) -> void:
 # ---------------------------------------------------------------- loot
 
 func _drop_loot(e: Entity) -> void:
-	if e.kind == "cow":
+	if e.kind != "dummy" and Skills.ENEMIES[e.kind].get("passive", false):
 		for i in range(rng.randi_range(1, 2)):
 			var hide: Loot = _new_loot(e.pos)
 			hide.kind = "mat"
@@ -1646,7 +1652,7 @@ func _drop_loot(e: Entity) -> void:
 	var orbs: int = rng.randi_range(2, 4)
 	if e.is_boss:
 		orbs = 18
-	elif e.kind == "brute":
+	elif Skills.ENEMIES[e.kind].get("ai", e.kind) == "brute":
 		orbs = rng.randi_range(4, 7)
 	for i in range(orbs):
 		var g: Loot = _new_loot(e.pos)
@@ -2284,7 +2290,7 @@ func _share_kill(e: Entity, xp_gain: int) -> void:
 			near.append(a)
 	var count: int = 1 + near.size()
 	add_xp(int(ceil(float(xp_gain) * (1.0 + 0.2 * float(count - 1)) / float(count))))
-	if e.kind == "cow":
+	if Skills.ENEMIES[e.kind].get("passive", false):
 		return
 	var chance: float = Skills.ITEM_CHANCE.get(e.kind, 0.2)
 	for a: Entity in near:
