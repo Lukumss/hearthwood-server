@@ -84,7 +84,7 @@ const WORLD_SEED = 424242;                    // the whole realm grows from this
 const TICK_MS = 1000 / 15;                    // 15 snapshots per second
 
 // a tiny health page so you can open the server URL in a browser and see it's alive
-const SERVER_VERSION = 'LIVE-2026-12-25-3D-REFEREE';   // bump on every deploy to confirm Render updated
+const SERVER_VERSION = 'LIVE-2026-12-25-3D-REFEREE-2';   // bump on every deploy to confirm Render updated
 const server = http.createServer((req, res) => {
   const url = (req.url || '').split('?')[0];
   // CORS preflight for the cross-origin map-editor publish
@@ -114,6 +114,14 @@ const server = http.createServer((req, res) => {
       console.log('[maplayout] published ' + zone + ' props=' + props.length + ' ground=' + ground.length + ' by=' + (d.by || '?'));
       return J(200, { ok:true, zone, props:props.length, ground:ground.length });
     });
+    return;
+  }
+  // GET /referee — what the 3D referee is doing, for troubleshooting
+  if (url === '/referee') {
+    let sessions = 0; for (const p of clients.values()) if (p.auth) sessions++;
+    res.writeHead(200, { 'Content-Type':'text/plain' });
+    res.end('referee: ' + referee.status + '\nenabled: ' + ARENA_SIM + '\nstarts: ' + referee.starts + '\nlast exit: ' + (referee.lastExit || 'none') +
+      '\nsessions: ' + sessions + '\nserver memory MB: ' + Math.round(process.memoryUsage().rss / 1048576) + '\nuptime s: ' + Math.round(process.uptime()) + '\n--- referee output ---\n' + (referee.tail || ''));
     return;
   }
   // default health page
@@ -218,12 +226,31 @@ function findGodot(cb){
   if (fs.existsSync(bin)) return cb(null, bin);
   try { fs.mkdirSync(dir, { recursive:true }); } catch (e) {}
   const zip = path.join(dir, 'godot.zip');
+  try { fs.unlinkSync(zip); } catch (e) {}
+  try { fs.unlinkSync(bin + '.part'); } catch (e) {}
   referee.status = 'downloading';
   console.log('[referee] downloading Godot...');
   download(GODOT_URL, zip, (err) => {
     if (err) return cb(err);
-    try { const AdmZip = require('adm-zip'); new AdmZip(zip).extractAllTo(dir, true); fs.chmodSync(bin, 0o755); fs.unlinkSync(zip); cb(null, bin); }
-    catch (e) { cb(e); }
+    // Unpack as a stream, straight to disk, so the 140 MB program never sits in memory.
+    let done = false; const finish = (e) => { if (done) return; done = true; try { fs.unlinkSync(zip); } catch (e2) {} cb(e, e ? null : bin); };
+    try {
+      require('yauzl').open(zip, { lazyEntries:true }, (e1, zf) => {
+        if (e1) return finish(e1);
+        zf.on('error', finish);
+        zf.on('end', () => finish(fs.existsSync(bin) ? null : new Error('Godot not in zip')));
+        zf.on('entry', (entry) => {
+          if (!/Godot_v4\.8-stable_linux\.x86_64$/.test(entry.fileName)) return zf.readEntry();
+          zf.openReadStream(entry, (e2, rs) => {
+            if (e2) return finish(e2);
+            const tmp = bin + '.part'; const out = fs.createWriteStream(tmp, { mode:0o755 });
+            rs.pipe(out); out.on('error', finish);
+            out.on('finish', () => { try { fs.renameSync(tmp, bin); fs.chmodSync(bin, 0o755); } catch (e3) { return finish(e3); } zf.readEntry(); });
+          });
+        });
+        zf.readEntry();
+      });
+    } catch (e) { finish(e); }
   });
 }
 function startReferee(){
@@ -258,9 +285,11 @@ function startReferee(){
     link.listen(0, '127.0.0.1', () => {
       const port = link.address().port;
       referee.status = 'starting';
-      const child = spawn(bin, ['--headless', '--path', path.join(__dirname, 'arena'), '-s', 'res://shadow.gd', '--', '--port=' + port], { stdio:['ignore', 'inherit', 'inherit'] });
+      const child = spawn(bin, ['--headless', '--path', path.join(__dirname, 'arena'), '-s', 'res://shadow.gd', '--', '--port=' + port], { stdio:['ignore', 'pipe', 'pipe'] });
       referee.child = child;
-      child.on('exit', (code) => { try { link.close(); } catch (e) {} refDown('exit ' + code); });
+      const note = (chunk) => { referee.tail = ((referee.tail || '') + chunk.toString('utf8')).slice(-1500); };
+      child.stdout.on('data', note); child.stderr.on('data', note);
+      child.on('exit', (code, sig) => { referee.lastExit = 'code ' + code + ' signal ' + sig; try { link.close(); } catch (e) {} refDown('exit ' + code + ' ' + sig); });
       child.on('error', (e) => { referee.child = null; referee.status = 'spawn failed: ' + e.message; });
     });
   });

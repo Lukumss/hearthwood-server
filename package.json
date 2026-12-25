@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "ws": "^8.18.0",
-    "adm-zip": "^0.5.16"
+    "yauzl": "^3.2.0"
   },
   "engines": {
     "node": ">=18"
