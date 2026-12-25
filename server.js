@@ -84,7 +84,7 @@ const WORLD_SEED = 424242;                    // the whole realm grows from this
 const TICK_MS = 1000 / 15;                    // 15 snapshots per second
 
 // a tiny health page so you can open the server URL in a browser and see it's alive
-const SERVER_VERSION = 'LIVE-2026-06-20';   // bump on every deploy to confirm Render updated
+const SERVER_VERSION = 'LIVE-2026-12-25-3D';   // bump on every deploy to confirm Render updated
 const server = http.createServer((req, res) => {
   const url = (req.url || '').split('?')[0];
   // CORS preflight for the cross-origin map-editor publish
@@ -156,6 +156,9 @@ function originAllowed(origin){
 const plots = {};            // gid -> { name, tier, ownerId }  (house ownership)
 let nextId = 1;
 
+// Hearthwood 3D: a system line in chat for everyone signed in with the 3D client
+function arenaSay(text){ const out = { t:'say', ch:'world', name:'', color:'#caa46a', zone:'arena3d', text };
+  for (const [ws2, q] of clients) if (q.game === 'arena' && q.account) send(ws2, out); }
 function send(ws, obj){ if (ws.readyState === 1) { try { ws.send(JSON.stringify(obj)); } catch (e) {} } }
 function broadcastPlots(){ const out = { t:'plots', map:plots }; for (const ws2 of clients.keys()) send(ws2, out); }
 function wsById(id){ for (const [ws, p] of clients) { if (p.id === id) return ws; } return null; }
@@ -618,6 +621,17 @@ wss.on('connection', (ws, req) => {
       const acct = readAcct(key);
       // one live session per character: refuse if that account is already connected
       for (const q of clients.values()) { if (q !== player && q.account === key) { send(ws, { t:'login_fail', reason:'That hero is already logged in elsewhere' }); return; } }
+      if (m.game === 'arena') {
+        // ---- Hearthwood 3D client: same hero name + PIN, its own save slot (acct.arena).
+        // The pixel game's save (acct.save) and economy are never touched from here.
+        let a3 = acct;
+        if (a3) { if (a3.pin !== pin) { send(ws, { t:'login_fail', reason:'Wrong PIN for that hero' }); return; } }
+        else { a3 = { name: ('' + (m.name||'Hero')).slice(0,16), pin, save: null, created: Date.now() }; writeAcct(key, a3); }
+        player.account = key; player.game = 'arena'; player.name = a3.name || m.name; player.zone = 'arena3d';
+        send(ws, { t:'login_ok', save: a3.arena || null, isNew: !a3.arena, name: player.name });
+        arenaSay(player.name + ' entered the world');
+        return;
+      }
       if (acct) {
         if (acct.pin !== pin) { send(ws, { t:'login_fail', reason:'Wrong PIN for that hero' }); return; }
         player.account = key; player.name = acct.name || m.name;
@@ -631,7 +645,20 @@ wss.on('connection', (ws, req) => {
         send(ws, { t:'login_ok', save: null, isNew: true, name: player.name });
         if (economy) { player.econ = economy.fromSave(null); pushState(ws, player); }
       }
+    } else if (m.t === 'arena_save') {
+      // Hearthwood 3D: store this hero's 3D save in its own slot
+      if (player.account && player.game === 'arena' && m.save && typeof m.save === 'object') {
+        const a3 = readAcct(player.account);
+        if (a3) { a3.arena = m.save; a3.arenaUpdated = Date.now(); writeAcct(player.account, a3); }
+      }
+    } else if (m.t === 'logout') {
+      // Hearthwood 3D: back to the login screen, connection stays open
+      if (player.game === 'arena' && player.account) {
+        arenaSay(player.name + ' left the world');
+        player.account = null; player.game = null; player.zone = 'lobby3d'; player.look = null;
+      }
     } else if (m.t === 'cloudsave') {
+      if (player.game === 'arena') return;   // 3D client never writes the pixel save
       if (player.account && m.save) {
         player.save = m.save;   // Phase 1: refresh loadout ref (gear/skills)
         const acct = readAcct(player.account) || { name: player.name, pin: '0000' };
@@ -680,6 +707,7 @@ wss.on('connection', (ws, req) => {
       player.zone = m.zone || player.zone;
       player.moving = !!m.moving;
       player.sw = m.sw?1:0;
+      if (m.ang != null) player.ang = Math.round(Number(m.ang) * 100) / 100 || 0;   // 3D client: facing angle
       // HP is server-authoritative now — do NOT trust client-reported hp (godmode fix).
       // Keep the server mirror in sync from econ; def is computed from owned gear.
       if (player.econ){ player.hp = Number(player.econ.hp); player.maxHp = Number(player.econ.maxHp); }
@@ -936,6 +964,7 @@ wss.on('connection', (ws, req) => {
   });
 
   ws.on('close', () => {
+    if (player.game === 'arena' && player.account) { player.account = null; arenaSay(player.name + ' left the world'); }
     // final cloud save on disconnect (best effort)
     if (economy && player.econ) { try { saveEcon(player); } catch(e){} }   // Phase 2: persist authoritative econ
     const tws = wsById(player.tradeWith); if (tws) send(tws, { t:'trade_cancel', reason:'The other player left' });
@@ -979,7 +1008,7 @@ setInterval(() => {
     for (const q of peers) {
       if (q.id === p.id) continue;
       list.push({ id:q.id, name:q.name, color:q.color, look:q.look,
-                  x:Math.round(q.x), y:Math.round(q.y), dir:q.dir, moving:q.moving, sw:q.sw?1:0, dead:q.dead?1:0,
+                  x:Math.round(q.x), y:Math.round(q.y), dir:q.dir, ang:q.ang||0, moving:q.moving, sw:q.sw?1:0, dead:q.dead?1:0,
                   chat: q.chatUntil > now ? q.chat : null });
     }
     send(ws, { t:'players', zone:p.zone, here: peers.length, online: clients.size, list });
