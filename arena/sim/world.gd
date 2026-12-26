@@ -274,6 +274,15 @@ func zone_name(pos: Vector2) -> String:
 		# Close enough to have had a proper look at it from the road.
 		if pos.distance_to(mark_pos) < float(mark["radius"]) + 270.0:
 			return mark["name"]
+	# The wider lands, each with its own look and its own creatures.
+	if pos.y < -9000.0 and absf(pos.x) < -pos.y:
+		return "Frostpine Reach"
+	if pos.x > 9000.0 and absf(pos.y) <= pos.x:
+		return "Amberfall"
+	if pos.y > 9000.0 and absf(pos.x) < pos.y:
+		return "The Bleached Sands"
+	if pos.x < -9000.0:
+		return "Deadwood Mire"
 	return "Lanternhollow Forest"
 
 
@@ -1136,7 +1145,7 @@ func _tick_enemies(dt: float) -> void:
 			dir = to_player / dist
 		# Creatures far from the hero and not in a fight stand idle, which keeps
 		# a full world cheap to run.
-		if dist > 3400.0 and not e.aggro and e.cast_left <= 0.0:
+		if dist > 1900.0 and not e.aggro and e.cast_left <= 0.0:
 			continue
 		var home_dist: float = e.pos.distance_to(e.home)
 		var passive: bool = Skills.ENEMIES[e.kind].get("passive", false)
@@ -1165,6 +1174,10 @@ func _tick_enemies(dt: float) -> void:
 			var notice: float = BOSS_AGGRO_RANGE if e.is_boss else AGGRO_RANGE
 			if player_ok and dist < notice:
 				_alert_camp(e)
+			elif e.camp.begins_with("wild:"):
+				# Creatures of the wilds roam about until something catches their eye.
+				_ai_grazer(e, home_dist, dt)
+				_collide(e)
 			continue
 
 		if not player_ok or home_dist > LEASH_RANGE:
@@ -1491,10 +1504,99 @@ func _wake_camps() -> void:
 			live_camps.erase(id)
 
 
+# ------------------------------------------------------------ the wilds
+# Away from the camps the land is not empty. The country is divided into
+# squares; the ones around the hero hold small packs of whatever lives in that
+# part of the world, and are emptied again once the hero has moved on.
+const WILD_CELL: float = 2300.0
+var wild_cells: Dictionary = {}
+const WILD_NEAR_TOWN: Array = ["deer", "bunny", "chicken", "pig", "sheep", "frog", "rat"]
+const WILD_BEACH: Array = ["crab", "crab", "rat"]
+const WILD_MIDDLE: Array = ["frog", "snake", "mushnub", "wasp", "greywolf", "slime", "deer", "bunny", "horse", "wolf", "spider"]
+const WILD_NORTH: Array = ["greywolf", "greywolf", "deer", "yeti", "wisp", "rat", "bunny"]
+const WILD_EAST: Array = ["orc", "wasp", "horse", "cyclops", "snake", "wolf", "pig"]
+const WILD_SOUTH: Array = ["cactoro", "snake", "skullghost", "ghost", "stalker", "frog", "sheep"]
+const WILD_WEST: Array = ["spider", "bear", "mushnub", "treant", "greywolf", "deer", "mage"]
+# Big creatures walk alone; the rest come in packs.
+const WILD_LONERS: Array = ["yeti", "cyclops", "bear", "treant", "horse"]
+
+
+func _wild_table(spot: Vector2) -> Array:
+	if spot.y < Trades.BEACH_Y + 1400.0:
+		return WILD_BEACH
+	if spot.length() < 4200.0:
+		return WILD_NEAR_TOWN
+	if spot.y < -9000.0 and absf(spot.x) < -spot.y:
+		return WILD_NORTH
+	if spot.x > 9000.0 and absf(spot.y) <= spot.x:
+		return WILD_EAST
+	if spot.y > 9000.0 and absf(spot.x) < spot.y:
+		return WILD_SOUTH
+	if spot.x < -9000.0:
+		return WILD_WEST
+	return WILD_MIDDLE
+
+
+func _tick_wild() -> void:
+	var here: Vector2i = Vector2i(int(floor(player.pos.x / WILD_CELL)), int(floor(player.pos.y / WILD_CELL)))
+	for dx in range(-1, 2):
+		for dy in range(-1, 2):
+			var key: Vector2i = here + Vector2i(dx, dy)
+			if wild_cells.has(key):
+				continue
+			wild_cells[key] = true
+			var dice: RandomNumberGenerator = RandomNumberGenerator.new()
+			dice.seed = hash(key) + 5150
+			var tag: String = "wild:" + str(key.x) + ":" + str(key.y)
+			for pack in range(dice.randi_range(1, 3)):
+				var centre: Vector2 = (Vector2(key) + Vector2(dice.randf_range(0.12, 0.88), dice.randf_range(0.12, 0.88))) * WILD_CELL
+				# Not in town, camps, water, the sea or on top of the hero.
+				if absf(centre.x) > Skills.WORLD_HALF - 300.0 or absf(centre.y) > Skills.WORLD_HALF - 300.0:
+					continue
+				if centre.y < Trades.WATER_Y + 150.0 or centre.distance_to(player.pos) < 520.0:
+					continue
+				if centre.distance_to(Skills.TOWN["pos"]) < float(Skills.TOWN["radius"]) + 500.0 or near_river(centre, 120.0):
+					continue
+				var crowded: bool = false
+				for camp: Dictionary in Skills.CAMPS:
+					if centre.distance_to(camp["pos"]) < float(camp["radius"]) + 450.0:
+						crowded = true
+						break
+				if crowded:
+					continue
+				var table: Array = _wild_table(centre)
+				var kind: String = table[dice.randi_range(0, table.size() - 1)]
+				var many: int = 1 if kind in WILD_LONERS else dice.randi_range(2, 3)
+				for i in range(many):
+					var spot: Vector2 = centre + Vector2(dice.randf_range(-130.0, 130.0), dice.randf_range(-130.0, 130.0))
+					var beast: Entity = _spawn_enemy(kind, spot, tag + ":" + str(pack), false)
+					beast.home = spot
+					_collide(beast)
+	# Empty the squares the hero has left behind, unless something there is mid-fight.
+	for key: Vector2i in wild_cells.keys():
+		if absi(key.x - here.x) <= 2 and absi(key.y - here.y) <= 2:
+			continue
+		var prefix: String = "wild:" + str(key.x) + ":" + str(key.y) + ":"
+		var fighting: bool = false
+		for e: Entity in entities:
+			if e.aggro and e.alive and e.camp.begins_with(prefix):
+				fighting = true
+				break
+		if fighting:
+			continue
+		var kept: Array = []
+		for e: Entity in entities:
+			if not e.camp.begins_with(prefix):
+				kept.append(e)
+		entities = kept
+		wild_cells.erase(key)
+
+
 func _tick_respawns(dt: float) -> void:
 	_camp_check += 1
 	if _camp_check % 20 == 0:
 		_wake_camps()
+		_tick_wild()
 	var keep: Array = []
 	for entry: Dictionary in respawn_queue:
 		entry["left"] -= dt
