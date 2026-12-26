@@ -153,3 +153,16 @@ static func river_points() -> Array:
 			out.append((a + b + c + d) * 0.5)
 	out.append(RIVER[count - 1])
 	return out
+
+
+# Mountain ridges: lines of rock you cannot walk through. Roads, rivers, camps
+# and landmarks cut passes through them, so crossing means finding the way.
+const RIDGES: Array = [
+	[Vector2(-14000.0, -6000.0), Vector2(-9000.0, -11000.0), Vector2(-3000.0, -13500.0), Vector2(3500.0, -12500.0)],
+	[Vector2(12000.0, -14000.0), Vector2(15500.0, -7000.0), Vector2(14000.0, 1000.0)],
+	[Vector2(9000.0, 9000.0), Vector2(15000.0, 13000.0), Vector2(20000.0, 11000.0)],
+	[Vector2(-6000.0, 9000.0), Vector2(-12000.0, 14000.0), Vector2(-10000.0, 21000.0)],
+	[Vector2(-17000.0, -3000.0), Vector2(-20000.0, 4000.0), Vector2(-16500.0, 9500.0)],
+	[Vector2(15000.0, -20000.0), Vector2(19000.0, -16000.0), Vector2(24000.0, -16500.0)],
+	[Vector2(-3000.0, 4200.0), Vector2(1500.0, 5600.0), Vector2(5200.0, 4300.0)],
+]

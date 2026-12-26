@@ -198,6 +198,7 @@ func _init() -> void:
 	else:
 		rng.randomize()
 	_build_layout()
+	_build_ridges()
 	player = Entity.new()
 	player.id = _new_id()
 	player.kind = "player"
@@ -344,6 +345,27 @@ func is_clear_ground(pos: Vector2, margin: float) -> bool:
 
 func cell_of(pos: Vector2) -> Vector2i:
 	return Vector2i(int(floor(pos.x / CELL)), int(floor(pos.y / CELL)))
+
+
+# Every rock of every ridge, for the map: [position, radius].
+var ridge_rocks: Array = []
+
+
+func _build_ridges() -> void:
+	var dice: RandomNumberGenerator = RandomNumberGenerator.new()
+	dice.seed = 99173
+	for ridge: Array in Trades.RIDGES:
+		for i in range(ridge.size() - 1):
+			var a: Vector2 = ridge[i]
+			var b: Vector2 = ridge[i + 1]
+			var steps: int = int(a.distance_to(b) / 170.0) + 1
+			for step in range(steps):
+				var spot: Vector2 = a.lerp(b, float(step) / float(steps)) + Vector2(dice.randf_range(-70.0, 70.0), dice.randf_range(-70.0, 70.0))
+				var size: float = dice.randf_range(110.0, 155.0)
+				if is_clear_ground(spot, 170.0):
+					continue
+				_add_obstacle(spot, size, "ridge")
+				ridge_rocks.append([spot, size])
 
 
 func _cell(key: Vector2i) -> Dictionary:
