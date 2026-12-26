@@ -171,8 +171,14 @@ var gather_node: int = 0
 var gather_left: float = 0.0
 var gather_total: float = 1.0
 var craft_open: String = ""
-# The river's centre line, as points about a metre apart.
+# The Lantern River's centre line, as points about a metre apart.
 var river: Array = []
+# Every river, the Lantern first: [name, points].
+var rivers: Array = []
+# Every way over a river: [centre, direction you walk, "bridge" or "ford", slant].
+# Slant is 1 for a crossing square to the water and more for a road that meets
+# the river at an angle, where the bridge has to be longer.
+var crossings: Array = []
 
 # Other players: your party, an open trade, and the auction house.
 var party: Array = []
@@ -231,6 +237,49 @@ func in_town(pos: Vector2) -> bool:
 	return pos.distance_to(town_pos) < radius
 
 
+# The friendly stop this spot is inside, or an empty dictionary.
+func hub_at(pos: Vector2) -> Dictionary:
+	for hub: Dictionary in Skills.HUBS:
+		var hub_pos: Vector2 = hub["pos"]
+		if absf(hub_pos.x - pos.x) < 400.0 and pos.distance_to(hub_pos) < float(hub["radius"]):
+			return hub
+	return {}
+
+
+# Where things stand in a stop, so the rules and the picture agree: "back" points
+# away from the road, "a" and "b" are the two building plots, "gate" is where
+# the path from the road arrives.
+func hub_spots(hub: Dictionary) -> Dictionary:
+	var centre: Vector2 = hub["pos"]
+	var back: Vector2 = (centre - Vector2(hub["road"])).normalized()
+	var side: Vector2 = back.orthogonal()
+	var plot_a: Vector2 = centre + (back * 0.3624 - side * 0.932) * 260.0
+	var plot_b: Vector2 = centre + (back * 0.3624 + side * 0.932) * 260.0
+	# What you cannot walk through, by the sort of place it is.
+	var solid: Array = []
+	var kind: String = hub["kind"]
+	if kind == "post":
+		# The watchtower stands out on the wall line, clear of the yard.
+		plot_a = centre + (plot_a - centre) * 1.2
+	if kind == "inn":
+		solid = [[plot_a, 112.0]]
+	elif kind == "market":
+		solid = [[plot_a, 100.0], [plot_b, 58.0]]
+	elif kind == "post":
+		solid = [[plot_a, 78.0]]
+	elif kind == "hut":
+		solid = [[plot_a, 92.0]]
+	elif kind == "farm":
+		solid = [[plot_a, 100.0], [plot_b, 92.0]]
+	# The lodestone, where there is one, stands across the road from the gate.
+	return {"back": back, "a": plot_a, "b": plot_b, "gate": centre - back * 290.0, "fire": centre - back * 110.0, "stone": Vector2(hub["road"]) - back * 200.0, "solid": solid}
+
+
+# Town and the friendly stops along the roads: nothing attacks you there.
+func is_safe(pos: Vector2) -> bool:
+	return in_town(pos) or not hub_at(pos).is_empty()
+
+
 func camp_by_id(id: String) -> Dictionary:
 	for camp: Dictionary in Skills.CAMPS:
 		if camp["id"] == id:
@@ -253,6 +302,9 @@ func place_pos(place: String) -> Vector2:
 func zone_name(pos: Vector2) -> String:
 	if in_town(pos):
 		return Skills.TOWN["name"]
+	var stop: Dictionary = hub_at(pos)
+	if not stop.is_empty():
+		return stop["name"]
 	if pos.y < Trades.BEACH_Y:
 		return Trades.SHORE["name"]
 	for camp: Dictionary in Skills.CAMPS:
@@ -309,6 +361,9 @@ func near_river(pos: Vector2, margin: float) -> bool:
 func is_clear_ground(pos: Vector2, margin: float) -> bool:
 	if near_river(pos, 40.0 + margin):
 		return true
+	# Bridges and fords stand in the open, so you can see them coming.
+	if _crossing_within(pos, 190.0 + margin):
+		return true
 	for mark: Dictionary in landmarks:
 		var mark_pos: Vector2 = mark["pos"]
 		if absf(mark_pos.x - pos.x) < 400.0 and mark_pos.distance_to(pos) < float(mark["radius"]) + margin:
@@ -323,6 +378,10 @@ func is_clear_ground(pos: Vector2, margin: float) -> bool:
 			var depth: Vector2 = field["depth"]
 			if _distance_to_segment(pos, Vector2(field["a"]) + depth * 0.5, Vector2(field["b"]) + depth * 0.5) < depth.length() * 0.5 + 30.0 + margin:
 				return true
+	for hub: Dictionary in Skills.HUBS:
+		var hub_pos: Vector2 = hub["pos"]
+		if absf(hub_pos.x - pos.x) < 700.0 and pos.distance_to(hub_pos) < float(hub["radius"]) + 40.0 + margin:
+			return true
 	# The beach: no forest on the sand.
 	if pos.y < Trades.BEACH_Y + margin:
 		return true
@@ -358,6 +417,83 @@ func cell_of(pos: Vector2) -> Vector2i:
 
 # Every rock of every ridge, for the map: [position, radius].
 var ridge_rocks: Array = []
+
+
+# Where two straight lines meet, or null if they do not. Plain arithmetic, so
+# it gives the same answer on every machine.
+func _lines_meet(a: Vector2, b: Vector2, p: Vector2, q: Vector2):
+	var d1: Vector2 = b - a
+	var d2: Vector2 = q - p
+	var den: float = d1.x * d2.y - d1.y * d2.x
+	if absf(den) < 0.000001:
+		return null
+	var u: float = ((p.x - a.x) * d2.y - (p.y - a.y) * d2.x) / den
+	var v: float = ((p.x - a.x) * d1.y - (p.y - a.y) * d1.x) / den
+	if u < 0.0 or u > 1.0 or v < 0.0 or v >= 1.0:
+		return null
+	return a + d1 * u
+
+
+func _crossing_within(at: Vector2, reach: float) -> bool:
+	for crossing: Array in crossings:
+		var crossing_pos: Vector2 = crossing[0]
+		if absf(crossing_pos.x - at.x) < reach and crossing_pos.distance_to(at) < reach:
+			return true
+	return false
+
+
+func _in_pond(at: Vector2, margin: float) -> bool:
+	for pond: Array in Trades.PONDS:
+		var pond_pos: Vector2 = pond[1]
+		if at.distance_to(pond_pos) < float(pond[2]) + margin:
+			return true
+	return false
+
+
+# Ways over the rivers: the town's own bridges, a bridge wherever a road
+# crosses, and stepping stones every so often in between.
+func _place_crossings() -> void:
+	crossings = []
+	for bridge: Array in Trades.BRIDGES:
+		crossings.append([bridge[0], Vector2(bridge[1]).normalized(), "bridge", 1.0])
+	var town_pos: Vector2 = Skills.TOWN["pos"]
+	var town_edge: float = float(Skills.TOWN["radius"]) + 500.0
+	for entry: Array in rivers:
+		var points: Array = entry[1]
+		for road: Array in Skills.ROADS:
+			var a: Vector2 = place_pos(road[0])
+			var b: Vector2 = place_pos(road[1])
+			var low_x: float = minf(a.x, b.x) - 40.0
+			var high_x: float = maxf(a.x, b.x) + 40.0
+			var low_y: float = minf(a.y, b.y) - 40.0
+			var high_y: float = maxf(a.y, b.y) + 40.0
+			for i in range(points.size() - 1):
+				var p: Vector2 = points[i]
+				if p.x < low_x or p.x > high_x or p.y < low_y or p.y > high_y:
+					continue
+				var q: Vector2 = points[i + 1]
+				var hit = _lines_meet(a, b, p, q)
+				if hit == null or _crossing_within(hit, 260.0) or _in_pond(hit, 60.0):
+					continue
+				# The bridge carries the road straight on, so it is longer where
+				# the road meets the water at a slant.
+				var road_dir: Vector2 = (b - a).normalized()
+				var flow: Vector2 = (q - p).normalized()
+				var square: float = maxf(0.3, absf(road_dir.x * flow.y - road_dir.y * flow.x))
+				crossings.append([hit, road_dir, "bridge", 1.0 / square])
+		var since: float = Trades.FORD_EVERY * 0.5
+		for i in range(1, points.size() - 1):
+			var at: Vector2 = points[i]
+			since += at.distance_to(points[i - 1])
+			if since < Trades.FORD_EVERY:
+				continue
+			if _crossing_within(at, 1100.0):
+				since = 0.0
+				continue
+			if at.y < Trades.BEACH_Y + 400.0 or at.distance_to(town_pos) < town_edge or _in_pond(at, 300.0):
+				continue
+			crossings.append([at, (Vector2(points[i + 1]) - Vector2(points[i - 1])).normalized().orthogonal(), "ford", 1.0])
+			since = 0.0
 
 
 func _build_ridges() -> void:
@@ -445,30 +581,46 @@ func _build_layout() -> void:
 	for building: Dictionary in Skills.BUILDINGS:
 		_add_obstacle(building["pos"], building["radius"], "house")
 	_place_lodestones()
+	for hub: Dictionary in Skills.HUBS:
+		# The main building of each stop is solid.
+		for solid: Array in hub_spots(hub)["solid"]:
+			_add_obstacle(solid[0], solid[1], "hub")
 	for block: Array in Trades.TOWN_BLOCKS:
 		_add_obstacle(block[0], block[1], "pen")
 	for pond: Array in Trades.PONDS:
 		_add_obstacle(pond[1], float(pond[2]) * 0.86, "pond")
 	# The river blocks the way everywhere except at the bridges.
 	river = Trades.river_points()
-	for point: Vector2 in river:
-		var bucket_key: Vector2i = Vector2i(int(floor(point.x / 400.0)), int(floor(point.y / 400.0)))
-		if not _river_cells.has(bucket_key):
-			_river_cells[bucket_key] = []
-		_river_cells[bucket_key].append(point)
+	rivers = [["Lantern River", river]]
+	for extra: Array in Trades.MORE_RIVERS:
+		rivers.append([extra[0], Trades.curve_points(extra[1])])
+	for entry: Array in rivers:
+		for point: Vector2 in entry[1]:
+			var bucket_key: Vector2i = Vector2i(int(floor(point.x / 400.0)), int(floor(point.y / 400.0)))
+			if not _river_cells.has(bucket_key):
+				_river_cells[bucket_key] = []
+			_river_cells[bucket_key].append(point)
+	_place_crossings()
 	_place_landmarks(layout)
-	for point: Vector2 in river:
-		var open: bool = false
-		for bridge: Array in Trades.BRIDGES:
-			var bridge_pos: Vector2 = bridge[0]
-			if point.distance_to(bridge_pos) < Trades.BRIDGE_GAP:
-				open = true
-		for pond: Array in Trades.PONDS:
-			var pond_pos: Vector2 = pond[1]
-			if point.distance_to(pond_pos) < float(pond[2]) * 0.86:
-				open = true
-		if not open:
-			_add_obstacle(point, Trades.RIVER_HALF, "river")
+	for entry: Array in rivers:
+		for point: Vector2 in entry[1]:
+			var open: bool = false
+			for crossing: Array in crossings:
+				var crossing_pos: Vector2 = crossing[0]
+				var slant: float = crossing[3]
+				# The gap in the water is as long as the bridge that spans it.
+				var reach: float = 52.0 * sqrt(maxf(0.0, slant * slant - 1.0)) + 10.0
+				if absf(crossing_pos.x - point.x) > Trades.BRIDGE_GAP + reach:
+					continue
+				var along: Vector2 = Vector2(crossing[1]) * reach
+				if _distance_to_segment(point, crossing_pos - along, crossing_pos + along) < Trades.BRIDGE_GAP:
+					open = true
+			for pond: Array in Trades.PONDS:
+				var pond_pos: Vector2 = pond[1]
+				if point.distance_to(pond_pos) < float(pond[2]) * 0.86:
+					open = true
+			if not open:
+				_add_obstacle(point, Trades.RIVER_HALF, "river")
 	for station: Dictionary in Trades.STATIONS:
 		_add_obstacle(station["pos"], station["radius"], "station")
 	for id: String in Trades.ORDER:
@@ -802,12 +954,12 @@ func _tick_player(dt: float, cmd: Dictionary) -> void:
 					break
 	_collide(p)
 	var healing: float = regen
-	if in_town(p.pos):
+	if is_safe(p.pos):
 		healing += TOWN_REGEN
 	if healing > 0.0 and p.hp < p.max_hp:
 		p.hp = minf(p.max_hp, p.hp + p.max_hp * healing * dt)
 	var npc: Dictionary = nearest_npc()
-	if shop_open != "" and (npc.is_empty() or npc["id"] != shop_open):
+	if shop_open != "" and (npc.is_empty() or str(npc.get("shop", npc["id"])) != shop_open):
 		shop_open = ""
 	var station: Dictionary = nearest_station()
 	if craft_open != "" and (station.is_empty() or station["id"] != craft_open):
@@ -821,12 +973,14 @@ func _tick_player(dt: float, cmd: Dictionary) -> void:
 	elif wants_talk and not npc.is_empty():
 		if npc["role"] == "quest":
 			_talk()
+		elif npc["role"] == "bounty":
+			_talk_bounty(npc)
 		elif npc["role"] == "auction":
 			auction_open = true
-		elif shop_open == npc["id"]:
+		elif shop_open == str(npc.get("shop", npc["id"])):
 			shop_open = ""
 		else:
-			shop_open = npc["id"]
+			shop_open = str(npc.get("shop", npc["id"]))
 	elif wants_talk and not nearest_lodestone().is_empty():
 		_bind(nearest_lodestone())
 	elif wants_talk and other != null:
@@ -1132,7 +1286,7 @@ func _alert_camp(source: Entity) -> void:
 
 
 func _tick_enemies(dt: float) -> void:
-	var player_ok: bool = player.alive and not in_town(player.pos)
+	var player_ok: bool = player.alive and not is_safe(player.pos)
 	# Copy the list: the boss can summon new enemies while we loop.
 	var current: Array = entities.duplicate()
 	for e: Entity in current:
@@ -1555,11 +1709,15 @@ func _tick_wild() -> void:
 					continue
 				if centre.y < Trades.WATER_Y + 150.0 or centre.distance_to(player.pos) < 520.0:
 					continue
-				if centre.distance_to(Skills.TOWN["pos"]) < float(Skills.TOWN["radius"]) + 500.0 or near_river(centre, 120.0):
+				if centre.distance_to(Skills.TOWN["pos"]) < float(Skills.TOWN["radius"]) + 500.0 or near_river(centre, 120.0) or _in_pond(centre, 120.0):
 					continue
 				var crowded: bool = false
 				for camp: Dictionary in Skills.CAMPS:
 					if centre.distance_to(camp["pos"]) < float(camp["radius"]) + 450.0:
+						crowded = true
+						break
+				for hub: Dictionary in Skills.HUBS:
+					if centre.distance_to(hub["pos"]) < float(hub["radius"]) + 650.0:
 						crowded = true
 						break
 				if crowded:
@@ -1788,7 +1946,64 @@ func _talk() -> void:
 		quest_progress = 0
 
 
+# ------------------------------------------------------------ bounties
+# Work offered at the friendly stops. Each can be taken alongside the main
+# quest and done again and again; the gear reward comes the first time only.
+# By the id of the person offering it: {stage (0 not taken, 1 hunting, 2 done), done, times}
+var bounties: Dictionary = {}
+
+
+func bounty_state(npc_id: String) -> Dictionary:
+	return bounties.get(npc_id, {"stage": 0, "done": 0, "times": 0})
+
+
+func _talk_bounty(npc: Dictionary) -> void:
+	var job: Dictionary = npc["bounty"]
+	var state: Dictionary = bounty_state(npc["id"])
+	if int(state["stage"]) == 0:
+		state["stage"] = 1
+		state["done"] = 0
+		bounties[npc["id"]] = state
+		events.append({"type": "quest_accept", "title": job["title"], "text": job["text"]})
+	elif int(state["stage"]) == 1:
+		events.append({"type": "talk", "text": str(job["text"]) + "  (" + str(int(state["done"])) + " / " + str(int(job["count"])) + ")"})
+	else:
+		var reward: int = job["gold"]
+		gold += reward
+		var item_name: String = ""
+		var rarity: int = job["rarity"]
+		if int(state["times"]) == 0:
+			var slots: Array = Skills.GEAR_SLOTS
+			var item: Dictionary = make_item(slots[rng.randi_range(0, slots.size() - 1)], rarity)
+			give_item(item)
+			item_name = item["name"]
+		events.append({"type": "quest_done", "title": job["title"], "gold": reward, "rarity": rarity, "name": item_name, "pos": player.pos})
+		add_xp(int(job["xp"]))
+		state["stage"] = 0
+		state["done"] = 0
+		state["times"] = int(state["times"]) + 1
+		bounties[npc["id"]] = state
+
+
+func _bounty_kill(kind: String) -> void:
+	for npc: Dictionary in Skills.NPCS:
+		if npc["role"] != "bounty" or not bounties.has(npc["id"]):
+			continue
+		var state: Dictionary = bounties[npc["id"]]
+		var job: Dictionary = npc["bounty"]
+		if int(state["stage"]) != 1 or job["kind"] != kind:
+			continue
+		state["done"] = int(state["done"]) + 1
+		if int(state["done"]) >= int(job["count"]):
+			state["done"] = int(job["count"])
+			state["stage"] = 2
+			events.append({"type": "quest_ready", "title": job["title"]})
+		else:
+			events.append({"type": "quest_progress", "pos": player.pos, "done": int(state["done"]), "needed": int(job["count"])})
+
+
 func _quest_kill(kind: String) -> void:
+	_bounty_kill(kind)
 	var quest: Dictionary = current_quest()
 	if quest.is_empty() or quest_stage != 1 or quest["kind"] != kind:
 		return
@@ -2503,7 +2718,7 @@ func to_save() -> Dictionary:
 		"v": 1, "class": class_id, "level": level, "xp": xp, "gold": gold, "kills": kills,
 		"inventory": inventory, "equipment": equipment, "materials": materials,
 		"trade_level": trade_level, "trade_xp": trade_xp,
-		"quest": [quest_index, quest_stage, quest_progress],
+		"quest": [quest_index, quest_stage, quest_progress], "bounties": bounties,
 		"pets": pets_owned.keys(), "pet": pet_active, "seen": discovered.keys(),
 		"bound": bound, "recall_left": recall_left, "runes": runes,
 	}
@@ -2555,6 +2770,13 @@ func load_save(data: Dictionary) -> bool:
 	if levels is Dictionary:
 		for key in trade_level.keys():
 			trade_level[key] = clampi(int(levels.get(key, 1)), 1, Trades.MAX_LEVEL)
+	bounties = {}
+	var jobs = data.get("bounties", {})
+	if jobs is Dictionary:
+		for npc: Dictionary in Skills.NPCS:
+			if npc["role"] == "bounty" and jobs.get(npc["id"]) is Dictionary:
+				var kept_job: Dictionary = jobs[npc["id"]]
+				bounties[npc["id"]] = {"stage": clampi(int(kept_job.get("stage", 0)), 0, 2), "done": maxi(0, int(kept_job.get("done", 0))), "times": maxi(0, int(kept_job.get("times", 0)))}
 	var quest = data.get("quest", [])
 	if quest is Array and quest.size() == 3:
 		quest_index = clampi(int(quest[0]), 0, Skills.QUESTS.size())
@@ -2776,6 +2998,13 @@ func _landmark_ok(at: Vector2, spacing: float) -> bool:
 		var building_pos: Vector2 = building["pos"]
 		if at.distance_to(building_pos) < float(building["radius"]) + 300.0:
 			return false
+	if _in_pond(at, 320.0) or _crossing_within(at, 300.0):
+		return false
+	for hub: Dictionary in Skills.HUBS:
+		# Nothing else is laid out on top of a friendly stop or its lodestone.
+		var hub_pos: Vector2 = hub["pos"]
+		if absf(hub_pos.x - at.x) < 1700.0 and (at.distance_to(hub_pos) < float(hub["radius"]) + 540.0 or at.distance_to(hub_spots(hub)["stone"]) < 560.0):
+			return false
 	for mark: Dictionary in landmarks:
 		var mark_pos: Vector2 = mark["pos"]
 		if at.distance_to(mark_pos) < spacing:
@@ -2819,7 +3048,7 @@ func _place_landmarks(layout: RandomNumberGenerator) -> void:
 				var end: Vector2 = start + dir * span
 				var depth: Vector2 = side * flip * layout.randf_range(240.0, 340.0)
 				var mid: Vector2 = (start + end) * 0.5 + depth * 0.5
-				if _landmark_ok(mid, 700.0) and _landmark_ok(start + depth, 400.0) and _landmark_ok(end + depth, 400.0):
+				if _landmark_ok(mid, 700.0) and _landmark_ok(start + depth, 400.0) and _landmark_ok(end + depth, 400.0) and _landmark_ok(start, 400.0) and _landmark_ok(end, 400.0):
 					fields.append({"a": start, "b": end, "depth": depth, "mid": mid, "crop": layout.randi_range(0, 2)})
 			flip = -flip
 			turn += 1
@@ -2869,6 +3098,9 @@ func _place_lodestones() -> void:
 		if camp.is_empty():
 			continue
 		lodestones.append({"id": id, "name": str(camp["name"]), "pos": camp_arrival(camp) + (town_pos - Vector2(camp["pos"])).normalized().orthogonal() * 130.0})
+	for hub: Dictionary in Skills.HUBS:
+		if hub["stone"]:
+			lodestones.append({"id": "hub_" + str(hub["id"]), "name": str(hub["name"]), "pos": hub_spots(hub)["stone"]})
 	for stone: Dictionary in lodestones:
 		_add_obstacle(stone["pos"], 36.0, "lodestone")
 

@@ -84,7 +84,7 @@ const WORLD_SEED = 424242;                    // the whole realm grows from this
 const TICK_MS = 1000 / 15;                    // 15 snapshots per second
 
 // a tiny health page so you can open the server URL in a browser and see it's alive
-const SERVER_VERSION = 'LIVE-2026-12-25-3D-REFEREE-6-WILDS';   // bump on every deploy to confirm Render updated
+const SERVER_VERSION = 'LIVE-2026-12-26-3D-REFEREE-7-HUBS-RIVERS';   // bump on every deploy to confirm Render updated
 const server = http.createServer((req, res) => {
   const url = (req.url || '').split('?')[0];
   // CORS preflight for the cross-origin map-editor publish

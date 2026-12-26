@@ -102,9 +102,26 @@ const BRIDGES: Array = [
 ]
 const BRIDGE_GAP: float = 76.0
 
+# More rivers out in the wilds: [name, points from source to mouth]. They end
+# in the sea, in a lake, or in the Lantern River. Every road gets a bridge where
+# it crosses one, and there are stepping-stone fords in between (world.gd works
+# both out), so a river is something to find a way over, never a wall.
+const MORE_RIVERS: Array = [
+	["Greywater", [Vector2(-12800.0, 4200.0), Vector2(-12200.0, 1500.0), Vector2(-11700.0, -1500.0), Vector2(-11900.0, -4500.0), Vector2(-12300.0, -8700.0), Vector2(-12900.0, -12500.0), Vector2(-11800.0, -16500.0), Vector2(-10300.0, -20500.0), Vector2(-9400.0, -24500.0), Vector2(-9200.0, -27000.0), Vector2(-9100.0, -29484.0)]],
+	["Amberrun", [Vector2(22500.0, -12800.0), Vector2(19500.0, -11800.0), Vector2(16800.0, -12300.0), Vector2(14000.0, -11600.0), Vector2(11500.0, -12100.0), Vector2(9000.0, -11300.0), Vector2(7000.0, -11500.0), Vector2(5638.1, -11260.2)]],
+	["Mirewater", [Vector2(16500.0, 21500.0), Vector2(13000.0, 19300.0), Vector2(9800.0, 19000.0), Vector2(6800.0, 17300.0), Vector2(3400.0, 17400.0), Vector2(600.0, 16400.0), Vector2(-2400.0, 17300.0), Vector2(-5000.0, 17600.0)]],
+]
+# How far apart the fords are along a river.
+const FORD_EVERY: float = 2600.0
+
 # Ponds: water you cannot walk on. [name, centre, radius].
 const PONDS: Array = [
 	["Lantern Pond", Vector2(640.0, 180.0), 135.0],
+	["Stillmere", Vector2(-5000.0, 17600.0), 430.0],
+	["Mirror Tarn", Vector2(-1500.0, -18500.0), 300.0],
+	["Blackwater Pools", Vector2(-22500.0, -3500.0), 230.0],
+	["Blackwater Pools", Vector2(-21900.0, -2850.0), 150.0],
+	["Blackwater Pools", Vector2(-23150.0, -2950.0), 170.0],
 ]
 
 # Fenced-off bits of town you cannot walk through: [centre, radius].
@@ -135,13 +152,18 @@ static func needs_text(needs: Dictionary) -> String:
 
 # The river as evenly spaced points along a smooth curve through RIVER.
 static func river_points() -> Array:
+	return curve_points(RIVER)
+
+
+# Any listed line as evenly spaced points along a smooth curve through it.
+static func curve_points(line: Array) -> Array:
 	var out: Array = []
-	var count: int = RIVER.size()
+	var count: int = line.size()
 	for i in range(count - 1):
-		var p0: Vector2 = RIVER[maxi(0, i - 1)]
-		var p1: Vector2 = RIVER[i]
-		var p2: Vector2 = RIVER[i + 1]
-		var p3: Vector2 = RIVER[mini(count - 1, i + 2)]
+		var p0: Vector2 = line[maxi(0, i - 1)]
+		var p1: Vector2 = line[i]
+		var p2: Vector2 = line[i + 1]
+		var p3: Vector2 = line[mini(count - 1, i + 2)]
 		var steps: int = maxi(1, int(p1.distance_to(p2) / 30.0))
 		for j in range(steps):
 			var t: float = float(j) / float(steps)
@@ -151,7 +173,7 @@ static func river_points() -> Array:
 			var c: Vector2 = (p0 * 2.0 - p1 * 5.0 + p2 * 4.0 - p3) * t * t
 			var d: Vector2 = (p1 * 3.0 - p0 - p2 * 3.0 + p3) * t * t * t
 			out.append((a + b + c + d) * 0.5)
-	out.append(RIVER[count - 1])
+	out.append(line[count - 1])
 	return out
 
 

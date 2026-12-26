@@ -212,6 +212,23 @@ const NPCS: Array = [
 	{"id": "armour", "name": "Ysolde", "title": "Armourer", "role": "shop", "pos": Vector2(-139.2, -401.6)},
 	{"id": "magic", "name": "Maren", "title": "Emberlight Sage", "role": "shop", "pos": Vector2(313.6, -313.6)},
 	{"id": "auction", "name": "Odalys", "title": "Auctioneer", "role": "auction", "pos": Vector2(240.0, 344.0)},
+	{"id": "hub_wayfarers_rest_shop", "name": "Hesta", "title": "Cobbler", "role": "shop", "shop": "boots", "model": "weapons", "hub": "wayfarers_rest", "pos": Vector2(5125.5, -586.6)},
+	{"id": "hub_wayfarers_rest_work", "name": "Old Garrick", "title": "Innkeeper", "role": "bounty", "model": "auction", "hub": "wayfarers_rest", "pos": Vector2(5351.1, -631.7), "bounty": {"title": "Wolves at the Door", "text": "Thin the Grey Wolves prowling near the inn", "kind": "greywolf", "count": 6, "gold": 60, "xp": 80, "rarity": 1}},
+	{"id": "hub_tidewatch_shop", "name": "Sela", "title": "Beachcomber", "role": "shop", "shop": "necklaces", "model": "rowan", "hub": "tidewatch", "pos": Vector2(-5940.5, -24093.6)},
+	{"id": "hub_tidewatch_work", "name": "Bram", "title": "Castaway", "role": "bounty", "model": "weapons", "hub": "tidewatch", "pos": Vector2(-5884.9, -23870.5), "bounty": {"title": "Claws in the Shallows", "text": "Clear Tide Crabs off the beach", "kind": "crab", "count": 6, "gold": 30, "xp": 40, "rarity": 1}},
+	{"id": "hub_halfway_house_shop", "name": "Mott", "title": "Saddler", "role": "shop", "shop": "belts", "model": "weapons", "hub": "halfway_house", "pos": Vector2(-2327.3, -13160.0)},
+	{"id": "hub_halfway_house_work", "name": "Wenna", "title": "Innkeeper", "role": "bounty", "model": "auction", "hub": "halfway_house", "pos": Vector2(-2382.9, -13383.1), "bounty": {"title": "Rats in the Cellar", "text": "Kill the Dock Rats raiding the stores", "kind": "rat", "count": 6, "gold": 40, "xp": 50, "rarity": 1}},
+	{"id": "hub_hunters_lodge_shop", "name": "Dain", "title": "Trapper", "role": "shop", "shop": "gloves", "model": "rowan", "hub": "hunters_lodge", "pos": Vector2(-6127.0, -3848.0)},
+	{"id": "hub_hunters_lodge_work", "name": "Oryn", "title": "Huntmaster", "role": "bounty", "model": "armour", "hub": "hunters_lodge", "pos": Vector2(-5939.9, -3714.3), "bounty": {"title": "Viper Skins", "text": "Bring down Reed Vipers for the lodge", "kind": "snake", "count": 5, "gold": 60, "xp": 80, "rarity": 1}},
+	{"id": "hub_ember_shrine_shop", "name": "Sister Alba", "title": "Keeper of Charms", "role": "shop", "shop": "trinkets", "model": "magic", "hub": "ember_shrine", "pos": Vector2(1965.6, -8296.4)},
+	{"id": "hub_ember_shrine_work", "name": "Brother Tam", "title": "Shrine Keeper", "role": "bounty", "model": "auction", "hub": "ember_shrine", "pos": Vector2(2007.2, -8522.6), "bounty": {"title": "Snuff the Lanterns", "text": "Put out the Lantern Bats troubling pilgrims", "kind": "wisp", "count": 6, "gold": 80, "xp": 100, "rarity": 2}},
+	{"id": "hub_sunken_well_shop", "name": "Jorren", "title": "Travelling Jeweller", "role": "shop", "shop": "rings", "model": "auction", "hub": "sunken_well", "pos": Vector2(7570.5, 7389.5)},
+	{"id": "hub_sunken_well_work", "name": "Ilse", "title": "Caravan Master", "role": "bounty", "model": "armour", "hub": "sunken_well", "pos": Vector2(7412.5, 7222.3), "bounty": {"title": "Stingers", "text": "Clear Amber Wasps off the caravan road", "kind": "wasp", "count": 6, "gold": 70, "xp": 90, "rarity": 2}},
+	{"id": "hub_ranger_post_shop", "name": "Bryn", "title": "Quartermaster", "role": "shop", "shop": "helms", "model": "armour", "hub": "ranger_post", "pos": Vector2(-15287.6, -11384.8)},
+	{"id": "hub_ranger_post_work", "name": "Ffion", "title": "Ranger Captain", "role": "bounty", "model": "rowan", "hub": "ranger_post", "pos": Vector2(-15475.7, -11517.1), "bounty": {"title": "Bear Trouble", "text": "Drive off the Hollow Bears", "kind": "bear", "count": 3, "gold": 120, "xp": 150, "rarity": 2}},
+	{"id": "hub_frostgate_hut_work", "name": "Halvard", "title": "Trapper", "role": "bounty", "model": "weapons", "hub": "frostgate_hut", "pos": Vector2(5195.3, -20325.9), "bounty": {"title": "The Pass Must Hold", "text": "Bring down Frost Yetis near the pass", "kind": "yeti", "count": 2, "gold": 140, "xp": 170, "rarity": 3}},
+	{"id": "hub_amber_mill_work", "name": "Odo", "title": "Miller", "role": "bounty", "model": "weapons", "hub": "amber_mill", "pos": Vector2(16768.3, -4320.9), "bounty": {"title": "Raiders at the Mill", "text": "Fight off the Tusk Raiders", "kind": "orc", "count": 6, "gold": 110, "xp": 140, "rarity": 2}},
+	{"id": "hub_pilgrims_stair_work", "name": "Sefa", "title": "Pilgrim", "role": "bounty", "model": "magic", "hub": "pilgrims_stair", "pos": Vector2(19272.1, 19094.5), "bounty": {"title": "Thorns on the Stair", "text": "Cut back the Thornbacks along the stair", "kind": "cactoro", "count": 6, "gold": 110, "xp": 140, "rarity": 2}},
 ]
 const NPC: Dictionary = {"name": "Rowan", "pos": Vector2(144.0, 48.0)}
 
@@ -253,6 +270,7 @@ const ROADS: Array = [
 	["north_fork", "shore"],
 	["slime_meadow", "spore_ring"], ["spore_ring", "mushroom_court"], ["east_road", "cyclops_crag"], ["west_wood", "bear_den"], ["bear_den", "ember_roost"],
 	["thorn_hollow", "orc_camp"], ["wisp_glade", "yeti_pass"], ["south_ruin", "thorn_flats"], ["town", "frog_marsh"], ["west_wood", "wolf_ridge"], ["thorn_hollow", "spider_thicket"],
+	["slime_meadow", "wildmane"], ["wildmane", "lantern_graves"], ["pasture", "hare_run"], ["spider_thicket", "treant_grove"],
 ]
 const ROAD_HALF_WIDTH: float = 60.0
 
@@ -340,6 +358,41 @@ const SHOPS: Dictionary = {
 		{"name": "Lantern Focus", "cost": 110, "value": 0.20, "rarity": 2},
 		{"name": "Heartwood Sigil", "cost": 260, "value": 0.35, "rarity": 3},
 	]},
+	"boots": {"slot": "Boots", "stat": "armor", "stock": [
+		{"name": "Trail Boots", "cost": 35, "value": 15.0, "rarity": 1},
+		{"name": "Ironshod Greaves", "cost": 120, "value": 27.0, "rarity": 2},
+		{"name": "Stormstride Treads", "cost": 340, "value": 47.0, "rarity": 3},
+	]},
+	"necklaces": {"slot": "Necklace", "stat": "haste", "stock": [
+		{"name": "Shell Pendant", "cost": 45, "value": 0.045, "rarity": 1},
+		{"name": "Lantern Locket", "cost": 140, "value": 0.075, "rarity": 2},
+		{"name": "Heartwood Torc", "cost": 380, "value": 0.115, "rarity": 3},
+	]},
+	"belts": {"slot": "Belt", "stat": "hp", "stock": [
+		{"name": "Stitched Belt", "cost": 35, "value": 19.0, "rarity": 1},
+		{"name": "Warden's Girdle", "cost": 120, "value": 38.0, "rarity": 2},
+		{"name": "Heartwood Cinch", "cost": 340, "value": 68.0, "rarity": 3},
+	]},
+	"gloves": {"slot": "Gloves", "stat": "armor", "stock": [
+		{"name": "Trapper's Mitts", "cost": 35, "value": 15.0, "rarity": 1},
+		{"name": "Runed Gauntlets", "cost": 120, "value": 27.0, "rarity": 2},
+		{"name": "Emberforged Grips", "cost": 340, "value": 47.0, "rarity": 3},
+	]},
+	"trinkets": {"slot": "Trinket", "stat": "damage", "stock": [
+		{"name": "Lucky Knucklebone", "cost": 45, "value": 0.065, "rarity": 1},
+		{"name": "Stormglass Charm", "cost": 140, "value": 0.115, "rarity": 2},
+		{"name": "Dragon's Eye", "cost": 380, "value": 0.19, "rarity": 3},
+	]},
+	"rings": {"slot": "Ring", "stat": "damage", "stock": [
+		{"name": "Copper Band", "cost": 45, "value": 0.045, "rarity": 1},
+		{"name": "Emberstone Ring", "cost": 140, "value": 0.075, "rarity": 2},
+		{"name": "Wyrmfire Signet", "cost": 380, "value": 0.115, "rarity": 3},
+	]},
+	"helms": {"slot": "Helm", "stat": "armor", "stock": [
+		{"name": "Ridgeback Cap", "cost": 35, "value": 23.0, "rarity": 1},
+		{"name": "Warden's Helm", "cost": 120, "value": 42.0, "rarity": 2},
+		{"name": "Wyrmcrest Helm", "cost": 340, "value": 74.0, "rarity": 3},
+	]},
 }
 
 
@@ -395,3 +448,18 @@ static func skill_summary(id: String) -> String:
 	var cooldown: float = def.get("cooldown", 0.0)
 	parts.append(str(snappedf(cooldown, 0.1)) + "s cooldown")
 	return "  ".join(parts)
+
+
+# Friendly stops beside the roads. "road" is the spot on the road they sit by.
+const HUBS: Array = [
+	{"id": "wayfarers_rest", "name": "Wayfarer's Rest", "kind": "inn", "pos": Vector2(5232.4, -638.6), "radius": 320.0, "stone": true, "road": Vector2(5154.0, -1030.8)},
+	{"id": "tidewatch", "name": "Tidewatch Camp", "kind": "camp", "pos": Vector2(-5883.6, -23989.3), "radius": 320.0, "stone": false, "road": Vector2(-5495.5, -24086.1)},
+	{"id": "halfway_house", "name": "The Halfway House", "kind": "inn", "pos": Vector2(-2384.2, -13264.3), "radius": 320.0, "stone": true, "road": Vector2(-2772.4, -13167.5)},
+	{"id": "hunters_lodge", "name": "Hunters' Lodge", "kind": "camp", "pos": Vector2(-6016.0, -3805.6), "radius": 320.0, "stone": false, "road": Vector2(-5783.5, -4131.1)},
+	{"id": "ember_shrine", "name": "Shrine of the Ember", "kind": "shrine", "pos": Vector2(1956.9, -8414.9), "radius": 320.0, "stone": false, "road": Vector2(1563.5, -8487.4)},
+	{"id": "sunken_well", "name": "Sunken Well Market", "kind": "market", "pos": Vector2(7469.7, 7326.5), "radius": 320.0, "stone": true, "road": Vector2(7178.9, 7601.1)},
+	{"id": "ranger_post", "name": "Ranger Post", "kind": "post", "pos": Vector2(-15398.9, -11426.4), "radius": 320.0, "stone": true, "road": Vector2(-15629.0, -11099.2)},
+	{"id": "frostgate_hut", "name": "Frostgate Hut", "kind": "hut", "pos": Vector2(5273.3, -20415.6), "radius": 320.0, "stone": false, "road": Vector2(5631.5, -20237.7)},
+	{"id": "amber_mill", "name": "Amber Mill", "kind": "farm", "pos": Vector2(16650.3, -4306.7), "radius": 320.0, "stone": false, "road": Vector2(16503.9, -4679.0)},
+	{"id": "pilgrims_stair", "name": "Pilgrim's Stair", "kind": "shrine", "pos": Vector2(19336.9, 19194.1), "radius": 320.0, "stone": false, "road": Vector2(19067.6, 19489.9)},
+]
