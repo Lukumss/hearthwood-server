@@ -63,6 +63,26 @@ function readLists(){ try { return JSON.parse(fs.readFileSync(listsPath(), 'utf8
 function writeLists(o){ try { fs.writeFileSync(listsPath(), JSON.stringify(o)); } catch (e) {} }
 let LISTS = readLists(); if(!LISTS.bugs) LISTS.bugs=[]; if(!LISTS.wishes) LISTS.wishes=[];
 function listsMsg(){ return { t:'lists', bugs:LISTS.bugs, wishes:LISTS.wishes }; }
+// Marking a bug report complete (or deleting one) is the OWNER's job. Set LIST_ADMIN_PASSWORD in this
+// service's Environment tab: it lives only there, never in the game or in this repository. Until it is
+// set, the 3D game cannot mark reports at all, and the browser game's list behaves as it always has.
+const LIST_ADMIN_PASSWORD = String(process.env.LIST_ADMIN_PASSWORD || '');
+function listAdminOk(pw){
+  if (!LIST_ADMIN_PASSWORD) return false;
+  const a = Buffer.from(String(pw == null ? '' : pw)), b = Buffer.from(LIST_ADMIN_PASSWORD);
+  try { return a.length === b.length && require('crypto').timingSafeEqual(a, b); } catch (e) { return false; }
+}
+// five wrong tries on one connection, then a minute's wait
+function listAdminTry(player, pw){
+  const now = Date.now();
+  if ((player.adminFails || 0) >= 5 && now - (player.adminFailAt || 0) < 60000) return 'Too many wrong tries. Wait a minute.';
+  if (!LIST_ADMIN_PASSWORD) return 'No admin password has been set on the server';
+  if (!listAdminOk(pw)) {
+    player.adminFails = ((now - (player.adminFailAt || 0) < 60000) ? (player.adminFails || 0) : 0) + 1; player.adminFailAt = now;
+    return 'Wrong password';
+  }
+  player.adminFails = 0; return '';
+}
 
 // ---- shared MAP LAYOUTS (visual map editor → every client worldwide) ----
 // The staging editor PUBLISHES a zone's full props+ground here over HTTP (JSON,
@@ -84,7 +104,7 @@ const WORLD_SEED = 424242;                    // the whole realm grows from this
 const TICK_MS = 1000 / 15;                    // 15 snapshots per second
 
 // a tiny health page so you can open the server URL in a browser and see it's alive
-const SERVER_VERSION = 'LIVE-2026-12-26-3D-REFEREE-7-HUBS-RIVERS';   // bump on every deploy to confirm Render updated
+const SERVER_VERSION = 'LIVE-2027-01-01-EVERMERE-1';   // bump on every deploy to confirm Render updated
 const server = http.createServer((req, res) => {
   const url = (req.url || '').split('?')[0];
   // CORS preflight for the cross-origin map-editor publish
@@ -114,6 +134,17 @@ const server = http.createServer((req, res) => {
       console.log('[maplayout] published ' + zone + ' props=' + props.length + ' ground=' + ground.length + ' by=' + (d.by || '?'));
       return J(200, { ok:true, zone, props:props.length, ground:ground.length });
     });
+    return;
+  }
+  // GET /evermere/<file> — the newest build of Hearthwood: The Forgotten Isles (its code only, a few megabytes): the game
+  // asks for update.json when it starts, and fetches the file named there if it is newer than itself.
+  if (url.indexOf('/evermere/') === 0 && (req.method === 'GET' || req.method === 'HEAD')) {
+    const name = url.slice(10);
+    const file = path.join(__dirname, 'evermere', name);
+    if (!/^[a-z0-9_-]+\.(json|pck)$/i.test(name) || !fs.existsSync(file)) { res.writeHead(404, { 'Content-Type':'text/plain' }); res.end('not here'); return; }
+    res.writeHead(200, { 'Content-Type': name.endsWith('.json') ? 'application/json' : 'application/octet-stream', 'Content-Length': fs.statSync(file).size, 'Cache-Control': 'no-cache' });
+    if (req.method === 'HEAD') { res.end(); return; }
+    fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
     return;
   }
   // GET /referee — what the 3D referee is doing, for troubleshooting
@@ -314,6 +345,13 @@ function startReferee(){
 // Hearthwood 3D: a system line in chat for everyone signed in with the 3D client
 function arenaSay(text){ const out = { t:'say', ch:'world', name:'', color:'#caa46a', zone:'arena3d', text };
   for (const [ws2, q] of clients) if (q.game === 'arena' && q.account) send(ws2, out); }
+// Evermere: a system line in chat for everyone signed in to Evermere
+function everSay(text){ const out = { t:'say', ch:'world', name:'', color:'#caa46a', zone:'evermere', text };
+  for (const [ws2, q] of clients) if (q.game === 'evermere' && q.account) send(ws2, out); }
+// The oldest build of Evermere that may still play with the rest (build.gd in the game). Raise it with a build that changes a fight.
+const EVER_MIN = Number(process.env.EVER_MIN) || 1;
+// How many may share a party: four, or eight in Evermere (its raids take eight).
+function partyCap(p){ return p && p.game === 'evermere' ? 8 : 4; }
 function send(ws, obj){ if (ws.readyState === 1) { try { ws.send(JSON.stringify(obj)); } catch (e) {} } }
 function broadcastPlots(){ const out = { t:'plots', map:plots }; for (const ws2 of clients.keys()) send(ws2, out); }
 function wsById(id){ for (const [ws, p] of clients) { if (p.id === id) return ws; } return null; }
@@ -699,7 +737,7 @@ let _pid = 1, _rid = 1;
 function partyOf(p){ return p && p.party && parties[p.party] ? parties[p.party] : null; }
 function partyBroadcast(pid){
   const party = parties[pid]; if(!party) return;
-  const roster = party.members.map(mid => { for(const q of clients.values()) if(q.id===mid) return { id:mid, name:q.name, color:q.color, leader:mid===party.leader }; return null; }).filter(Boolean);
+  const roster = party.members.map(mid => { for(const q of clients.values()) if(q.id===mid) return { id:mid, name:q.name, color:q.color, leader:mid===party.leader, cls:(q.look && q.look.cls) || '' }; return null; }).filter(Boolean);
   for(const mid of party.members){ const ws2 = wsById(mid); if(ws2) send(ws2, { t:'party_state', members:roster }); }
 }
 function leaveParty(p){
@@ -776,6 +814,20 @@ wss.on('connection', (ws, req) => {
       const acct = readAcct(key);
       // one live session per character: refuse if that account is already connected
       for (const q of clients.values()) { if (q !== player && q.account === key) { send(ws, { t:'login_fail', reason:'That hero is already logged in elsewhere' }); return; } }
+      if (m.game === 'evermere') {
+        // ---- Evermere (the new 3D world): same hero name + PIN, its own save slot (acct.evermere).
+        // No referee: each player's game runs its own hero, and a party leader's game runs shared fights.
+        if ((Number(m.v) || 0) < EVER_MIN) { send(ws, { t:'login_fail', reason:'This copy of Hearthwood is out of date. Close it and start it again to fetch the newest one' }); return; }
+        let a4 = acct;
+        if (a4) { if (a4.pin !== pin) { send(ws, { t:'login_fail', reason:'Wrong PIN for that hero' }); return; } }
+        else { a4 = { name: ('' + (m.name||'Hero')).slice(0,16), pin, save: null, created: Date.now() }; writeAcct(key, a4); }
+        player.account = key; player.game = 'evermere'; player.name = a4.name || m.name; player.zone = 'evermere';
+        player.auth = false; player.akey = key;
+        send(ws, { t:'login_ok', ever:1, id:player.id, save: a4.evermere || null, isNew: !a4.evermere, name: player.name, auth:false,
+                   seed: 1 + Math.floor(Math.random() * 2000000000), e:1, cheats: ARENA_CHEATS });
+        everSay(player.name + ' entered the world');
+        return;
+      }
       if (m.game === 'arena') {
         // ---- Hearthwood 3D client: same hero name + PIN, its own save slot (acct.arena).
         // The pixel game's save (acct.save) and economy are never touched from here.
@@ -803,6 +855,22 @@ wss.on('connection', (ws, req) => {
         send(ws, { t:'login_ok', save: null, isNew: true, name: player.name });
         if (economy) { player.econ = economy.fromSave(null); pushState(ws, player); }
       }
+    } else if (m.t === 'ever_save') {
+      // Evermere: store this hero's save in its own slot (never the pixel save, never the arena one)
+      if (player.account && player.game === 'evermere' && m.save && typeof m.save === 'object' && buf.length < 600000) {
+        const a4 = readAcct(player.account);
+        if (a4) { a4.evermere = m.save; a4.evermereUpdated = Date.now(); writeAcct(player.account, a4); }
+      }
+    } else if (m.t === 'pr') {
+      // Evermere shared fights: hand a party member's message on to the rest of the party, or to one member.
+      // The server does not read it: the party leader's game runs the enemies and each game runs its own hero.
+      if (player.game !== 'evermere' || m.d == null || buf.length > 120000) return;
+      const party = partyOf(player); if (!party) return;
+      const out = JSON.stringify({ t:'pr', from: player.id, d: m.d });
+      for (const mid of party.members) {
+        if (mid === player.id || (m.to && m.to !== mid)) continue;
+        const ws2 = wsById(mid); if (ws2 && ws2.readyState === 1) { try { ws2.send(out); } catch (e) {} }
+      }
     } else if (m.t === 'arena_save') {
       // Hearthwood 3D: store this hero's 3D save in its own slot
       if (player.auth) return;   // the referee owns this hero's save; the client's copy is ignored
@@ -826,9 +894,13 @@ wss.on('connection', (ws, req) => {
         arenaSay(player.name + ' left the world');
         if (player.auth) { refSend({ op:'close', id:player.id }); player.auth = false; }
         player.account = null; player.game = null; player.zone = 'lobby3d'; player.look = null;
+      } else if (player.game === 'evermere' && player.account) {
+        everSay(player.name + ' left the world');
+        leaveParty(player);
+        player.account = null; player.game = null; player.zone = 'lobby3d'; player.look = null;
       }
     } else if (m.t === 'cloudsave') {
-      if (player.game === 'arena') return;   // 3D client never writes the pixel save
+      if (player.game === 'arena' || player.game === 'evermere') return;   // 3D clients never write the pixel save
       if (player.account && m.save) {
         player.save = m.save;   // Phase 1: refresh loadout ref (gear/skills)
         const acct = readAcct(player.account) || { name: player.name, pin: '0000' };
@@ -858,16 +930,33 @@ wss.on('connection', (ws, req) => {
       const e = (m.entry && typeof m.entry==='object') ? m.entry : {};
       const o = { id:'L'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),
         by:(''+(player.name||'Anon')).slice(0,16), ts:Date.now(), wip:false, done:false };
-      if(kind==='bugs'){ o.what=(''+(e.what||'')).slice(0,140); o.occur=(''+(e.occur||'')).slice(0,220); if(!o.what && !o.occur) return; }
+      if(kind==='bugs'){ o.what=(''+(e.what||'')).slice(0,140); o.occur=(''+(e.occur||'')).slice(0,700); if(!o.what && !o.occur) return; }
       else { o.title=(''+(e.title||'')).slice(0,90); o.body=(''+(e.body||'')).slice(0,1000); if(!o.title && !o.body) return; }
       arr.unshift(o); if(arr.length>300) arr.length=300; writeLists(LISTS);
       for (const ws2 of clients.keys()) send(ws2, listsMsg());
+    } else if (m.t === 'list_done') {
+      // The 3D game: mark a bug report complete, or open it again. Owner's password required.
+      const why = listAdminTry(player, m.pw);
+      if (why) { send(ws, { t:'list_note', ok:false, text:why }); }
+      else {
+        const it = (LISTS.bugs||[]).find(x=>x.id===m.id);
+        if (!it) { send(ws, { t:'list_note', ok:false, text:'That report is no longer on the list' }); }
+        else {
+          it.done = (m.done !== false); it.wip = false; it.doneTs = Date.now(); writeLists(LISTS);
+          send(ws, { t:'list_note', ok:true, text: it.done ? 'Marked complete' : 'Opened again' });
+          for (const ws2 of clients.keys()) send(ws2, listsMsg());
+        }
+      }
     } else if (m.t === 'list_toggle') {
       const kind = m.kind==='wish' ? 'wishes' : 'bugs'; const it=(LISTS[kind]||[]).find(x=>x.id===m.id);
-      if(it){ if(m.field==='wip'){ it.wip=!it.wip; if(it.wip) it.done=false; } else { it.done=!it.done; if(it.done) it.wip=false; } writeLists(LISTS); for (const ws2 of clients.keys()) send(ws2, listsMsg()); }
+      // Once an owner's password is set, a bug report's "done" needs it here too (wishes and "in progress" stay open to all).
+      if (it && kind==='bugs' && m.field!=='wip' && LIST_ADMIN_PASSWORD && !listAdminOk(m.pw)) { send(ws, { t:'list_note', ok:false, text:'Only the owner can mark a report complete' }); }
+      else if(it){ if(m.field==='wip'){ it.wip=!it.wip; if(it.wip) it.done=false; } else { it.done=!it.done; if(it.done) it.wip=false; } writeLists(LISTS); for (const ws2 of clients.keys()) send(ws2, listsMsg()); }
     } else if (m.t === 'list_del') {
-      const kind = m.kind==='wish' ? 'wishes' : 'bugs'; LISTS[kind]=(LISTS[kind]||[]).filter(x=>x.id!==m.id); writeLists(LISTS);
-      for (const ws2 of clients.keys()) send(ws2, listsMsg());
+      const kind = m.kind==='wish' ? 'wishes' : 'bugs';
+      if (kind==='bugs' && LIST_ADMIN_PASSWORD && !listAdminOk(m.pw)) { send(ws, { t:'list_note', ok:false, text:'Only the owner can delete a report' }); }
+      else { LISTS[kind]=(LISTS[kind]||[]).filter(x=>x.id!==m.id); writeLists(LISTS);
+      for (const ws2 of clients.keys()) send(ws2, listsMsg()); }
     } else if (m.t === 'look') {
       if (m.look) player.look = m.look;
     } else if (m.t === 'state') {
@@ -981,15 +1070,31 @@ wss.on('connection', (ws, req) => {
       const out = Object.assign({}, m);
       for (const [ws2, q] of clients) if (q !== player && q.zone === player.zone) send(ws2, out);
     } else if (m.t === 'party_invite') {
-      const tws = wsById(m.to), tp = tws && clients.get(tws);
+      let tws = wsById(m.to), tp = tws && clients.get(tws);
+      if (!tp && m.toName) {   // Evermere invites by hero name
+        const want = ('' + m.toName).trim().toLowerCase();
+        for (const [ws2, q] of clients) if (q !== player && q.account && q.game === player.game && (q.name || '').toLowerCase() === want) { tws = ws2; tp = q; break; }
+      }
       const party = partyOf(player);
+      if (player.game === 'evermere') {
+        let why = '';
+        if (!tp || tp.game !== 'evermere') why = 'Nobody of that name is in the world right now';
+        else if (partyOf(tp)) why = tp.name + ' is already in a party';
+        else if (party && party.leader !== player.id) why = 'Only the party leader can invite';
+        else if (party && party.members.length >= partyCap(player)) why = 'The party is full';
+        if (why) { send(ws, { t:'party_note', text: why }); return; }
+        send(tws, { t:'party_invite', from:player.id, name:player.name });
+        send(ws, { t:'party_note', text: 'Invited ' + tp.name });
+        return;
+      }
       if (tp && (!party || party.members.length < 4)) send(tws, { t:'party_invite', from:player.id, name:player.name });
     } else if (m.t === 'party_accept') {
       const iws = wsById(m.from), inviter = iws && clients.get(iws);
       if (!inviter) return;
       let party = partyOf(inviter);
       if (!party) { const pid = 'pty'+(_pid++); party = parties[pid] = { id:pid, leader:inviter.id, members:[inviter.id] }; inviter.party = pid; }
-      if (party.members.length >= 4) { send(ws, { t:'party_full' }); return; }
+      if ((inviter.game === 'evermere') !== (player.game === 'evermere')) return;
+      if (party.members.length >= partyCap(inviter)) { send(ws, { t:'party_full' }); return; }
       if (!party.members.includes(player.id)) { leaveParty(player); party.members.push(player.id); player.party = party.id; }
       partyBroadcast(party.id);
     } else if (m.t === 'party_leave') {
@@ -1135,6 +1240,7 @@ wss.on('connection', (ws, req) => {
 
   ws.on('close', () => {
     if (player.game === 'arena' && player.account) { if (player.auth) refSend({ op:'close', id:player.id }); player.account = null; arenaSay(player.name + ' left the world'); }
+    if (player.game === 'evermere' && player.account) { player.account = null; everSay(player.name + ' left the world'); }
     // final cloud save on disconnect (best effort)
     if (economy && player.econ) { try { saveEcon(player); } catch(e){} }   // Phase 2: persist authoritative econ
     const tws = wsById(player.tradeWith); if (tws) send(tws, { t:'trade_cancel', reason:'The other player left' });
@@ -1158,7 +1264,7 @@ setInterval(() => {
   // run the authoritative mob simulation for every occupied zone
   for (const zone in byZone) {
     if (zoneMaps[zone]) simZone(zone, dt);
-    else {
+    else if (zone.indexOf('ever') !== 0) {   // Evermere zones have no server-run monsters: nothing to ask for
       // no map yet — ask an occupant to upload it, and RE-ASK every few seconds
       // (per ZONE, not per player) until the map actually arrives. The old
       // per-player flag got stuck after the first zone, leaving every other
