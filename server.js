@@ -104,7 +104,7 @@ const WORLD_SEED = 424242;                    // the whole realm grows from this
 const TICK_MS = 1000 / 15;                    // 15 snapshots per second
 
 // a tiny health page so you can open the server URL in a browser and see it's alive
-const SERVER_VERSION = 'LIVE-2027-01-01-EVERMERE-2';   // bump on every deploy to confirm Render updated
+const SERVER_VERSION = 'LIVE-2027-01-01-EVERMERE-3';   // bump on every deploy to confirm Render updated
 const server = http.createServer((req, res) => {
   const url = (req.url || '').split('?')[0];
   // CORS preflight for the cross-origin map-editor publish
@@ -140,11 +140,23 @@ const server = http.createServer((req, res) => {
   // asks for update.json when it starts, and fetches the file named there if it is newer than itself.
   if (url.indexOf('/evermere/') === 0 && (req.method === 'GET' || req.method === 'HEAD')) {
     const name = url.slice(10);
+    // (For the launcher: is the world awake, and how many are in it?)
+    if (name === 'status') {
+      let n = 0; for (const p of clients.values()) if (p.game === 'evermere' && p.account) n++;
+      res.writeHead(200, { 'Content-Type':'application/json', 'Cache-Control':'no-cache' }); res.end(JSON.stringify({ up:true, playing:n })); return;
+    }
     const file = path.join(__dirname, 'evermere', name);
-    if (!/^[a-z0-9_-]+\.(json|pck)$/i.test(name) || !fs.existsSync(file)) { res.writeHead(404, { 'Content-Type':'text/plain' }); res.end('not here'); return; }
-    res.writeHead(200, { 'Content-Type': name.endsWith('.json') ? 'application/json' : 'application/octet-stream', 'Content-Length': fs.statSync(file).size, 'Cache-Control': 'no-cache' });
+    if (!/^(news\/)?[a-z0-9_-]+\.(json|pck|jpg|webp)$/i.test(name) || !fs.existsSync(file)) { res.writeHead(404, { 'Content-Type':'text/plain' }); res.end('not here'); return; }
+    const size = fs.statSync(file).size;
+    const head = { 'Content-Type': name.endsWith('.json') ? 'application/json' : name.endsWith('.jpg') ? 'image/jpeg' : name.endsWith('.webp') ? 'image/webp' : 'application/octet-stream', 'Cache-Control': 'no-cache', 'Accept-Ranges': 'bytes' };
+    // (A download that was cut off carries on from where it was.)
+    const part = /^bytes=(\d+)-$/.exec(req.headers.range || ''), from = part ? Number(part[1]) : 0;
+    if (part && from >= size) { res.writeHead(416, { 'Content-Range': 'bytes */' + size }); res.end(); return; }
+    head['Content-Length'] = size - from;
+    if (part) head['Content-Range'] = 'bytes ' + from + '-' + (size - 1) + '/' + size;
+    res.writeHead(part ? 206 : 200, head);
     if (req.method === 'HEAD') { res.end(); return; }
-    fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+    fs.createReadStream(file, { start: from }).on('error', () => res.destroy()).pipe(res);
     return;
   }
   // GET /referee — what the 3D referee is doing, for troubleshooting
