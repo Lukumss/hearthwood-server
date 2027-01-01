@@ -381,7 +381,7 @@ function arenaSay(text){ const out = { t:'say', ch:'world', name:'', color:'#caa
 function everSay(text){ const out = { t:'say', ch:'world', name:'', color:'#caa46a', zone:'evermere', text };
   for (const [ws2, q] of clients) if (q.game === 'evermere' && q.account) send(ws2, out); }
 // The oldest build of Evermere that may still play with the rest (build.gd in the game). Raise it with a build that changes a fight.
-const EVER_MIN = Number(process.env.EVER_MIN) || 5;
+const EVER_MIN = Number(process.env.EVER_MIN) || 6;
 // How far a player's word carries in the open world of Evermere (NEAR_REACH in the game's sim/world.gd).
 const EVER_NEAR = 6400;
 // How many may share a party: four, or eight in Evermere (its raids take eight).
