@@ -104,7 +104,7 @@ const WORLD_SEED = 424242;                    // the whole realm grows from this
 const TICK_MS = 1000 / 15;                    // 15 snapshots per second
 
 // a tiny health page so you can open the server URL in a browser and see it's alive
-const SERVER_VERSION = 'LIVE-2027-01-01-EVERMERE-1';   // bump on every deploy to confirm Render updated
+const SERVER_VERSION = 'LIVE-2027-01-01-EVERMERE-2';   // bump on every deploy to confirm Render updated
 const server = http.createServer((req, res) => {
   const url = (req.url || '').split('?')[0];
   // CORS preflight for the cross-origin map-editor publish
@@ -349,7 +349,9 @@ function arenaSay(text){ const out = { t:'say', ch:'world', name:'', color:'#caa
 function everSay(text){ const out = { t:'say', ch:'world', name:'', color:'#caa46a', zone:'evermere', text };
   for (const [ws2, q] of clients) if (q.game === 'evermere' && q.account) send(ws2, out); }
 // The oldest build of Evermere that may still play with the rest (build.gd in the game). Raise it with a build that changes a fight.
-const EVER_MIN = Number(process.env.EVER_MIN) || 1;
+const EVER_MIN = Number(process.env.EVER_MIN) || 2;
+// How far a player's word carries in the open world of Evermere (NEAR_REACH in the game's sim/world.gd).
+const EVER_NEAR = 6400;
 // How many may share a party: four, or eight in Evermere (its raids take eight).
 function partyCap(p){ return p && p.game === 'evermere' ? 8 : 4; }
 function send(ws, obj){ if (ws.readyState === 1) { try { ws.send(JSON.stringify(obj)); } catch (e) {} } }
@@ -870,6 +872,18 @@ wss.on('connection', (ws, req) => {
       for (const mid of party.members) {
         if (mid === player.id || (m.to && m.to !== mid)) continue;
         const ws2 = wsById(mid); if (ws2 && ws2.readyState === 1) { try { ws2.send(out); } catch (e) {} }
+      }
+    } else if (m.t === 'ow') {
+      // Evermere, out in the open world: hand on what this game says to whoever is near it (or to the one it names).
+      // m.d = [[to ('' for everyone near), what], ...]. The server does not read it: each group of creatures is run by the
+      // game of whoever came to it first, and the others show it.
+      if (player.game !== 'evermere' || !player.account || player.zone !== 'evermere' || !Array.isArray(m.d) || buf.length > 200000) return;
+      for (const [ws2, q] of clients) {
+        if (q === player || q.game !== 'evermere' || !q.account || q.zone !== 'evermere' || ws2.readyState !== 1) continue;
+        const dx = (q.x || 0) - (player.x || 0), dy = (q.y || 0) - (player.y || 0), near = dx * dx + dy * dy <= EVER_NEAR * EVER_NEAR;
+        const mine = [];
+        for (const one of m.d) if (Array.isArray(one) && one.length === 2 && (one[0] ? one[0] === q.id : near)) mine.push(one[1]);
+        if (mine.length) { try { ws2.send(JSON.stringify({ t:'ow', from: player.id, n: player.name, d: mine })); } catch (e) {} }
       }
     } else if (m.t === 'arena_save') {
       // Hearthwood 3D: store this hero's 3D save in its own slot
