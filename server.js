@@ -104,7 +104,7 @@ const WORLD_SEED = 424242;                    // the whole realm grows from this
 const TICK_MS = 1000 / 15;                    // 15 snapshots per second
 
 // a tiny health page so you can open the server URL in a browser and see it's alive
-const SERVER_VERSION = 'LIVE-2027-01-01-EVERMERE-4';   // bump on every deploy to confirm Render updated
+const SERVER_VERSION = 'LIVE-2027-01-01-EVERMERE-5';   // bump on every deploy to confirm Render updated
 const server = http.createServer((req, res) => {
   const url = (req.url || '').split('?')[0];
   // CORS preflight for the cross-origin map-editor publish
@@ -145,6 +145,7 @@ const server = http.createServer((req, res) => {
       let n = 0; for (const p of clients.values()) if (p.game === 'evermere' && p.account) n++;
       res.writeHead(200, { 'Content-Type':'application/json', 'Cache-Control':'no-cache' }); res.end(JSON.stringify({ up:true, playing:n })); return;
     }
+    if (name === 'launcher.json' && req.method === 'GET') { launcherNews(res); return; }
     const file = path.join(__dirname, 'evermere', name);
     if (!/^(news\/)?[a-z0-9_-]+\.(json|pck|jpg|webp)$/i.test(name) || !fs.existsSync(file)) { res.writeHead(404, { 'Content-Type':'text/plain' }); res.end('not here'); return; }
     const size = fs.statSync(file).size;
@@ -171,6 +172,25 @@ const server = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/plain' });
   res.end('Hearthwood server [' + SERVER_VERSION + '] is running. Players online: ' + clients.size + ' | 3D referee: ' + referee.status);
 });
+
+// The launcher's news. The big files of the game are kept on GitHub, which answers every request for one with the address where it
+// really lies just now (good for some minutes). The first launchers cannot follow that, so they are given the real addresses straight away.
+const ghFound = {};                        // address -> { to, at }
+function ghWhere(url) {
+  const held = ghFound[url]; if (held && Date.now() - held.at < 90000) return Promise.resolve(held.to);
+  return new Promise(done => {
+    let over = false; const end = to => { if (over) return; over = true; if (to) ghFound[url] = { to, at: Date.now() }; done(to || url); };
+    const r = require('https').request(url, { method:'GET', headers:{ 'User-Agent':'hearthwood' } }, a => { a.resume(); end(a.statusCode >= 300 && a.statusCode < 400 ? a.headers.location : ''); });
+    r.setTimeout(8000, () => { r.destroy(); end(''); }); r.on('error', () => end('')); r.end();
+  });
+}
+async function launcherNews(res) {
+  try {
+    const n = JSON.parse(fs.readFileSync(path.join(__dirname, 'evermere', 'launcher.json'), 'utf8'));
+    await Promise.all((n.files || []).map(async f => { if (/^https:\/\/github\.com\//.test(f.at || '')) { f.page = f.at; f.at = await ghWhere(f.at); } }));
+    res.writeHead(200, { 'Content-Type':'application/json', 'Cache-Control':'no-cache' }); res.end(JSON.stringify(n));
+  } catch (e) { res.writeHead(500, { 'Content-Type':'text/plain' }); res.end('not just now'); }
+}
 
 const wss = new WebSocketServer({ server });
 const clients = new Map();   // ws -> player
