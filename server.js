@@ -104,7 +104,7 @@ const WORLD_SEED = 424242;                    // the whole realm grows from this
 const TICK_MS = 1000 / 15;                    // 15 snapshots per second
 
 // a tiny health page so you can open the server URL in a browser and see it's alive
-const SERVER_VERSION = 'LIVE-2027-01-01-EVERMERE-3';   // bump on every deploy to confirm Render updated
+const SERVER_VERSION = 'LIVE-2027-01-01-EVERMERE-4';   // bump on every deploy to confirm Render updated
 const server = http.createServer((req, res) => {
   const url = (req.url || '').split('?')[0];
   // CORS preflight for the cross-origin map-editor publish
@@ -361,7 +361,7 @@ function arenaSay(text){ const out = { t:'say', ch:'world', name:'', color:'#caa
 function everSay(text){ const out = { t:'say', ch:'world', name:'', color:'#caa46a', zone:'evermere', text };
   for (const [ws2, q] of clients) if (q.game === 'evermere' && q.account) send(ws2, out); }
 // The oldest build of Evermere that may still play with the rest (build.gd in the game). Raise it with a build that changes a fight.
-const EVER_MIN = Number(process.env.EVER_MIN) || 2;
+const EVER_MIN = Number(process.env.EVER_MIN) || 3;
 // How far a player's word carries in the open world of Evermere (NEAR_REACH in the game's sim/world.gd).
 const EVER_NEAR = 6400;
 // How many may share a party: four, or eight in Evermere (its raids take eight).
@@ -813,8 +813,14 @@ wss.on('connection', (ws, req) => {
   // hand the new client its id + the shared world seed + current plot ownership
   send(ws, { t:'welcome', id, seed: WORLD_SEED, plots });
 
-  ws.on('message', (buf) => {
+  ws.on('message', (buf, isBinary) => {
+    if (isBinary) { everParcels(player, buf); return; }
     let m; try { m = JSON.parse(buf); } catch (e) { return; }
+    if (m.t === 'hi') {
+      // Evermere, not logged in yet: it waits in the lobby, and wants none of the old worlds' snapshots.
+      if (m.game === 'evermere' && !player.account) { player.quiet = true; player.zone = 'lobby3d'; }
+      return;
+    }
     if (m.t === 'checkname') {
       // unique-name check (case-insensitive) against everyone currently connected
       const want = ('' + (m.name || '')).trim().toLowerCase();
@@ -836,7 +842,7 @@ wss.on('connection', (ws, req) => {
         if (a4) { if (a4.pin !== pin) { send(ws, { t:'login_fail', reason:'Wrong PIN for that hero' }); return; } }
         else { a4 = { name: ('' + (m.name||'Hero')).slice(0,16), pin, save: null, created: Date.now() }; writeAcct(key, a4); }
         player.account = key; player.game = 'evermere'; player.name = a4.name || m.name; player.zone = 'evermere';
-        player.auth = false; player.akey = key;
+        player.auth = false; player.akey = key; player.quiet = true; player.known = new Map(); player.told = -1; player.box = [];
         send(ws, { t:'login_ok', ever:1, id:player.id, save: a4.evermere || null, isNew: !a4.evermere, name: player.name, auth:false,
                    seed: 1 + Math.floor(Math.random() * 2000000000), e:1, cheats: ARENA_CHEATS });
         everSay(player.name + ' entered the world');
@@ -884,18 +890,6 @@ wss.on('connection', (ws, req) => {
       for (const mid of party.members) {
         if (mid === player.id || (m.to && m.to !== mid)) continue;
         const ws2 = wsById(mid); if (ws2 && ws2.readyState === 1) { try { ws2.send(out); } catch (e) {} }
-      }
-    } else if (m.t === 'ow') {
-      // Evermere, out in the open world: hand on what this game says to whoever is near it (or to the one it names).
-      // m.d = [[to ('' for everyone near), what], ...]. The server does not read it: each group of creatures is run by the
-      // game of whoever came to it first, and the others show it.
-      if (player.game !== 'evermere' || !player.account || player.zone !== 'evermere' || !Array.isArray(m.d) || buf.length > 200000) return;
-      for (const [ws2, q] of clients) {
-        if (q === player || q.game !== 'evermere' || !q.account || q.zone !== 'evermere' || ws2.readyState !== 1) continue;
-        const dx = (q.x || 0) - (player.x || 0), dy = (q.y || 0) - (player.y || 0), near = dx * dx + dy * dy <= EVER_NEAR * EVER_NEAR;
-        const mine = [];
-        for (const one of m.d) if (Array.isArray(one) && one.length === 2 && (one[0] ? one[0] === q.id : near)) mine.push(one[1]);
-        if (mine.length) { try { ws2.send(JSON.stringify({ t:'ow', from: player.id, n: player.name, d: mine })); } catch (e) {} }
       }
     } else if (m.t === 'arena_save') {
       // Hearthwood 3D: store this hero's 3D save in its own slot
@@ -946,7 +940,8 @@ wss.on('connection', (ws, req) => {
       player.name   = ('' + (m.name || 'Adventurer')).slice(0, 16);
       player.color  = m.color  || player.color;
       player.zone   = m.zone   || player.zone;
-      if (m.look) player.look = m.look;
+      if (m.look) { player.look = m.look; player.lookN = (player.lookN||0) + 1; }
+      if (player.game === 'evermere') { if (!player.listed) { player.listed = true; send(ws, listsMsg()); } return; }   // (said again at every change of clothes)
       assignHost(player.zone);
       send(ws, listsMsg());
     } else if (m.t === 'list_get') {
@@ -992,6 +987,7 @@ wss.on('connection', (ws, req) => {
       player.zone = m.zone || player.zone;
       player.moving = !!m.moving;
       player.sw = m.sw?1:0;
+      if (player.game === 'evermere') player.open = m.n ? 1 : 0;       // out in the open world (where the games themselves say where everybody close by is)
       if (m.ang != null) player.ang = Math.round(Number(m.ang) * 100) / 100 || 0;   // 3D client: facing angle
       // HP is server-authoritative now — do NOT trust client-reported hp (godmode fix).
       // Keep the server mirror in sync from econ; def is computed from owned gear.
@@ -1279,6 +1275,72 @@ wss.on('connection', (ws, req) => {
   ws.on('error', () => clients.delete(ws));
 });
 
+// ============================================================
+//  EVERMERE: who hears what. A player is told of the others near them, what each looks like
+//  once, and after that only who has moved. What the games say to one another goes on in parcels the server does not open.
+// ============================================================
+const EVER_STEP = 200;                     // ms between rounds
+const EVER_CLOSE = 3800;                   // "~": those close enough to be seen and fought beside (NEAR_SHOWN in the game, and a little over)
+const everIn = p => p.game === 'evermere' && p.account;   // (p.zone is 'evermere' out in the world, and a name of its own for each party's run)
+function everNear(list, cell) {            // the players by squares of the map, so that nobody is measured against the whole world
+  const grid = new Map();
+  for (const one of list) { const k = Math.floor((one[1].x||0) / cell) + ':' + Math.floor((one[1].y||0) / cell); let g = grid.get(k); if (!g) grid.set(k, g = []); g.push(one); }
+  return (p, reach) => { const cx = Math.floor((p.x||0) / cell), cy = Math.floor((p.y||0) / cell), out = [];
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const one of grid.get((cx+i) + ':' + (cy+j)) || []) {
+      const q = one[1]; if (q === p || q.zone !== p.zone) continue; const dx = (q.x||0) - (p.x||0), dy = (q.y||0) - (p.y||0); if (dx*dx + dy*dy <= reach*reach) out.push(one); }
+    return out; };
+}
+let everTurn = 0, everGrid = null;
+function everRound() {
+  everTurn++;
+  const all = []; for (const one of clients) if (everIn(one[1])) all.push(one);
+  everGrid = all.length ? everNear(all, EVER_NEAR * 1.1) : null;
+  for (const [ws, p] of all) {
+    const here = new Map(); for (const one of everGrid(p, EVER_NEAR * 1.1)) if (p.known.has(one[1].id) || Math.hypot(one[1].x - p.x, one[1].y - p.y) <= EVER_NEAR) here.set(one[1].id, one[1]);
+    const w = [], rows = [], g = [];
+    for (const [id, q] of here) {
+      let k = p.known.get(id);
+      if (!k) p.known.set(id, k = { look:-1, x:NaN, y:NaN, a:0, f:0 });
+      const fresh = k.look < 0;
+      if (k.look !== (q.lookN||0) || k.name !== q.name) { k.look = q.lookN||0; k.name = q.name; w.push({ id, name:q.name, look:q.look }); }
+      // Close by and both out in the open: their games tell each other, and this is only to know who is about.
+      const d = Math.hypot(q.x - p.x, q.y - p.y), every = !fresh && p.open && q.open && d < 3000 ? 5 : 1;
+      if (!fresh && (everTurn + (Number(id.slice(1))||0)) % every) continue;
+      const x = Math.round(q.x), y = Math.round(q.y), a = Math.round((q.ang||0) * 100), f = (q.moving ? 1 : 0) | (q.sw ? 2 : 0);
+      if (x === k.x && y === k.y && f === k.f && Math.abs(a - k.a) < 6) continue;
+      k.x = x; k.y = y; k.a = a; k.f = f; rows.push([id, x, y, a, f]);
+    }
+    for (const id of p.known.keys()) if (!here.has(id)) { p.known.delete(id); g.push(id); }
+    const out = { t:'pl' }; let any = false;
+    if (w.length) { out.w = w; any = true; } if (rows.length) { out.p = rows; any = true; } if (g.length) { out.g = g; any = true; }
+    if (p.told !== clients.size && (p.told < 0 || everTurn % 25 === 0)) { p.told = out.o = clients.size; any = true; }
+    if (any) send(ws, out);
+  }
+}
+setInterval(() => { try { everRound(); } catch (e) { console.error('[evermere] round', e); } }, EVER_STEP);
+// A game's parcels: "O", how many, then each: length of the name, the name ('' all near, '~' those close by, or one player), and the
+// parcel (squeezed or not, its length unpacked and packed, and what is in it), which is passed on as it is, with who it is from in front.
+function everParcels(p, buf) {
+  if (!everIn(p) || buf.length < 12 || buf.length > 400000 || buf[0] !== 79) return;
+  const from = Buffer.from(p.id, 'latin1'); let at = 2;
+  for (let n = buf[1]; n > 0 && at < buf.length; n--) {
+    const len = buf[at++]; const to = buf.toString('latin1', at, at + len); at += len;
+    if (at + 9 > buf.length) return;
+    const size = buf.readUInt32LE(at + 5), end = at + 9 + size; if (end > buf.length) return;
+    const whose = to[0] === '@' ? Buffer.concat([Buffer.from('@'), from]) : from;      // (so that it is known to be the party's business)
+    const parcel = Buffer.concat([Buffer.from([whose.length]), whose, buf.subarray(at, end)]); at = end;
+    const give = one => { const q = one[1]; if (everIn(q) && one[0].readyState === 1) q.box.push(parcel); };
+    if (to[0] === '@') { const party = partyOf(p), name = to.slice(1); if (party) for (const one of clients) { const id = one[1].id; if (id !== p.id && party.members.includes(id) && (!name || name === id)) give(one); } }
+    else if (p.zone !== 'evermere') continue;
+    else if (to === '' || to === '~') { const reach = to ? EVER_CLOSE : EVER_NEAR; for (const one of clients) { const q = one[1]; if (q !== p && everIn(q) && q.zone === p.zone) { const dx = q.x - p.x, dy = q.y - p.y; if (dx*dx + dy*dy <= reach*reach) give(one); } } }
+    else for (const one of clients) if (one[1].id === to) { give(one); break; }
+  }
+}
+// What has gathered for each goes out together, a moment later: one letter costs less to send than five.
+setInterval(() => {
+  for (const [ws, p] of clients) if (p.box && p.box.length) { const all = Buffer.concat([Buffer.from([79]), ...p.box]); p.box = []; if (ws.readyState === 1 && everIn(p)) { try { ws.send(all, { binary:true }); } catch (e) {} } }
+}, 40);
+
 // broadcast a per-zone snapshot to everyone, 15x/sec; the server also SIMULATES mobs
 let _lastTick = Date.now();
 setInterval(() => {
@@ -1305,6 +1367,7 @@ setInterval(() => {
   }
 
   for (const [ws, p] of clients) {
+    if (p.quiet) continue;                    // (Evermere is told only what is near and new: everRound)
     const peers = byZone[p.zone] || [];
     const list = [];
     for (const q of peers) {
