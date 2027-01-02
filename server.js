@@ -104,7 +104,7 @@ const WORLD_SEED = 424242;                    // the whole realm grows from this
 const TICK_MS = 1000 / 15;                    // 15 snapshots per second
 
 // a tiny health page so you can open the server URL in a browser and see it's alive
-const SERVER_VERSION = 'LIVE-2027-01-01-EVERMERE-5';   // bump on every deploy to confirm Render updated
+const SERVER_VERSION = 'LIVE-2027-01-02-EVERMERE-10';   // bump on every deploy to confirm Render updated
 const server = http.createServer((req, res) => {
   const url = (req.url || '').split('?')[0];
   // CORS preflight for the cross-origin map-editor publish
@@ -381,7 +381,7 @@ function arenaSay(text){ const out = { t:'say', ch:'world', name:'', color:'#caa
 function everSay(text){ const out = { t:'say', ch:'world', name:'', color:'#caa46a', zone:'evermere', text };
   for (const [ws2, q] of clients) if (q.game === 'evermere' && q.account) send(ws2, out); }
 // The oldest build of Evermere that may still play with the rest (build.gd in the game). Raise it with a build that changes a fight.
-const EVER_MIN = Number(process.env.EVER_MIN) || 9;
+const EVER_MIN = Number(process.env.EVER_MIN) || 10;
 // How far a player's word carries in the open world of Evermere (NEAR_REACH in the game's sim/world.gd).
 const EVER_NEAR = 6400;
 // How many may share a party: four, or eight in Evermere (its raids take eight).
